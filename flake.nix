@@ -19,7 +19,6 @@
             rustc
             clang
           ];
-          hardeningDisable = [ "all" ];
         };
       });
     };
