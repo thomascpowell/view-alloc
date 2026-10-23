@@ -1,4 +1,4 @@
-CFLAGS = -O2 -g -Wall -Wno-unused-result
+CFLAGS := $(shell cat compile_flags.txt)
 SRCS = $(wildcard *.c)
 BINS = $(SRCS:%.c=bin/%)
 

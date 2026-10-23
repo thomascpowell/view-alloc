@@ -1,0 +1,82 @@
+use std::collections::HashMap;
+
+/**
+ * Profile
+ * Stores all data collected and derived.
+ * */
+
+struct Profile {
+    epochs: Vec<Epoch>,
+    events: Vec<Event>,
+    allocations: Vec<Allocation>,
+    pages: HashMap<PageId, Page>,
+}
+
+// CLOCK_MONOTONIC (ns)
+type Time = u64;
+
+// VPN
+type PageId = usize;
+
+// index into Profile::allocations
+type AllocationId = usize;
+
+// Time in which we sample pages
+struct Epoch {
+    t_start: Time,
+    t_end: Time,
+}
+
+/**
+ * Raw eBPF types
+ * These come directly from the eBPF (see ../bpf/ra.h).
+ * */
+
+struct Event {
+    ts: Time,
+    ptr: usize,
+    old_ptr: usize,
+    size: usize,
+    caller: usize,
+    kind: Kind,
+}
+
+enum Kind {
+    Malloc,
+    Free,
+    Calloc,
+    Realloc,
+}
+
+/**
+ * Allocation
+ * Computed from a string of Events.
+ * */
+
+struct Allocation {
+    instruction_address: usize,
+    base: usize,
+    bound: usize,
+    t_allocated: Time,
+    t_freed: Option<Time>,
+    page_ids: Vec<PageId>,
+}
+
+/**
+ * Page
+ * Created by the userland program.
+ * Statuses are collected per epoch.
+ * */
+
+struct Page {
+    // padded with NotResident when new
+    statuses: Vec<PageStatus>,
+    allocation_ids: Vec<AllocationId>,
+}
+
+enum PageStatus {
+    Hot,
+    Cold,
+    NotResident,
+    Error,
+}

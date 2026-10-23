@@ -1,0 +1,4 @@
+-Wall
+-D__TARGET_ARCH_x86
+-O2
+-g

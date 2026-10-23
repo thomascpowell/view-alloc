@@ -18,7 +18,16 @@
             cargo
             rustc
             clang
+            pkg-config
+            libbpf
+            elfutils
+            zlib
+            linuxHeaders
           ];
+
+          # nix's cc-wrapper injects hardening flags (e.g. -fzero-call-used-regs)
+          # that clang rejects outright when targeting bpf
+          hardeningDisable = [ "all" ];
         };
       });
     };

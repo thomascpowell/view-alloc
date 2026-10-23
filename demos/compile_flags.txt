@@ -1,0 +1,4 @@
+-Wall
+-Wno-unused-result
+-O2
+-g
