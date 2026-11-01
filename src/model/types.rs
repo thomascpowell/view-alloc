@@ -13,7 +13,7 @@ struct Profile {
 }
 
 // CLOCK_MONOTONIC (ns)
-type Time = u64;
+pub type Time = u64;
 
 // VPN
 type PageId = usize;
@@ -32,16 +32,18 @@ struct Epoch {
  * These come directly from the eBPF (see ../bpf/ra.h).
  * */
 
-struct Event {
-    ts: Time,
-    ptr: usize,
-    old_ptr: usize,
-    size: usize,
-    caller: usize,
-    kind: Kind,
+#[derive(Debug)]
+pub struct Event {
+    pub ts: Time,
+    pub ptr: usize,
+    pub old_ptr: usize,
+    pub size: usize,
+    pub caller: usize,
+    pub kind: Kind,
 }
 
-enum Kind {
+#[derive(Debug)]
+pub enum Kind {
     Malloc,
     Free,
     Calloc,
