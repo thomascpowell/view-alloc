@@ -2,17 +2,19 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#define N 10000
+#define N 1000
+
+long *test[N];
 
 int main(void) {
   static long *hot[N];
   printf("pid %d\n", getpid());
-  sleep(3);
+  sleep(1);
 
   for (int i = 0; i < N; i++) {
     hot[i] = malloc(sizeof(long));
     *hot[i] = 0;
-    malloc(4096);
+    test[i] = malloc(4096);
   }
 
   for (;;)
