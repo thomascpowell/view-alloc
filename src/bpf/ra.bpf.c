@@ -23,7 +23,7 @@ struct {
 
 struct {
   __uint(type, BPF_MAP_TYPE_RINGBUF);
-  __uint(max_entries, 1 << 16);
+  __uint(max_entries, 1 << 22);
 } events SEC(".maps");
 
 static __always_inline __u64 caller_addr(struct pt_regs *ctx) {

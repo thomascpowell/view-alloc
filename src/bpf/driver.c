@@ -14,6 +14,8 @@
 
 #include "ra.h"
 
+// A demo driver written in C
+
 static volatile sig_atomic_t stop;
 
 static void on_sigint(int sig) { stop = 1; }
