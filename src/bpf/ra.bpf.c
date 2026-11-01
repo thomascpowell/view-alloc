@@ -34,7 +34,7 @@ static __always_inline __u64 caller_addr(struct pt_regs *ctx) {
 
 static __always_inline void emit(__u32 kind, __u64 ptr, __u64 old_ptr,
                                  __u64 size, __u64 caller) {
-  struct event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+  struct raw_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
   if (!e)
     return;
 

@@ -11,7 +11,7 @@ enum kind {
   KIND_REALLOC = 4, // ptr = realloc(old_ptr, size)
 };
 
-struct event {
+struct raw_event {
   __u64 ts;      // bpf_ktime_get_ns(), CLOCK_MONOTONIC ns
   __u64 ptr;     // returned pointer, or freed pointer for KIND_FREE
   __u64 old_ptr; // KIND_REALLOC only, else 0
