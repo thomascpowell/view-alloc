@@ -5,7 +5,7 @@ use std::{
     os::unix::fs::FileExt,
 };
 
-use crate::model::types::{PageId, PageStatus};
+use crate::model::types::{PAGE_SIZE, PageId, PageStatus};
 
 /**
  * Page sampler.
@@ -116,5 +116,5 @@ fn heap_ranges(pid: i32) -> io::Result<Vec<(PageId, PageId)>> {
 }
 
 fn vpn_from_address(address: &str) -> usize {
-    usize::from_str_radix(address, 16).unwrap() / 4096
+    usize::from_str_radix(address, 16).unwrap() / PAGE_SIZE
 }

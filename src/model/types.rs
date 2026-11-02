@@ -1,35 +1,52 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt::Display};
 
 /**
  * Profile
  * Stores all data collected and derived.
  * */
 
-struct Profile {
-    epochs: Vec<Epoch>,
-    events: Vec<Event>,
-    allocations: Vec<Allocation>,
-    pages: HashMap<PageId, Page>,
+#[derive(Default)]
+pub struct Profile {
+    pub epochs: Vec<Epoch>,
+    pub allocations: Vec<Allocation>,
+    pub pages: HashMap<PageId, Page>,
+}
+
+impl Display for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "summary\nepochs {} allocations {} pages {}",
+            self.epochs.len(),
+            self.allocations.len(),
+            self.pages.len(),
+        )
+    }
 }
 
 // CLOCK_MONOTONIC (ns)
 pub type Time = u64;
 
+pub const PAGE_SIZE: usize = 4096;
+
 // VPN
 pub type PageId = usize;
 
 // index into Profile::allocations
-type AllocationId = usize;
+pub type AllocationId = usize;
+
+// index into Profile::epochs
+pub type EpochId = usize;
 
 // Time in which we sample pages
-struct Epoch {
-    t_start: Time,
-    t_end: Time,
+pub struct Epoch {
+    pub t_start: Time,
+    pub t_end: Time,
 }
 
 /**
  * Raw eBPF types
- * These come directly from the eBPF (see ../bpf/ra.h).
+ * These come from the eBPF (see ../bpf/ra.h).
  * */
 
 #[derive(Debug)]
@@ -55,13 +72,23 @@ pub enum Kind {
  * Computed from a string of Events.
  * */
 
-struct Allocation {
-    instruction_address: usize,
-    base: usize,
-    bound: usize,
-    t_allocated: Time,
-    t_freed: Option<Time>,
-    page_ids: Vec<PageId>,
+pub struct Allocation {
+    // [base, bound)
+    pub base: usize,
+    pub bound: usize,
+
+    pub instruction_address: usize,
+    pub t_allocated: Time,
+    pub t_freed: Option<Time>,
+    pub realloc_of: Option<AllocationId>,
+}
+
+impl Allocation {
+    pub fn page_range(&self) -> (PageId, PageId) {
+        let start = self.base / PAGE_SIZE;
+        let end = self.bound.max(self.base + 1).div_ceil(PAGE_SIZE);
+        (start, end)
+    }
 }
 
 /**
@@ -70,16 +97,31 @@ struct Allocation {
  * Statuses are collected per epoch.
  * */
 
-struct Page {
-    // padded with NotResident when new
-    statuses: Vec<PageStatus>,
-    allocation_ids: Vec<AllocationId>,
+pub struct Page {
+    pub first_epoch: EpochId,
+    // statuses[i]: epoch first_epoch + i
+    pub statuses: Vec<PageStatus>,
+    pub allocation_ids: Vec<AllocationId>,
 }
 
-#[derive(Debug, PartialEq)]
+impl Page {
+    pub fn status(&self, epoch: EpochId) -> PageStatus {
+        epoch
+            .checked_sub(self.first_epoch)
+            .and_then(|i| self.statuses.get(i).copied())
+            .unwrap_or(PageStatus::Unmapped)
+    }
+
+    pub fn last_epoch(&self) -> EpochId {
+        self.first_epoch + self.statuses.len() - 1
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub enum PageStatus {
     Hot,
     Cold,
     NotResident,
+    Unmapped, // not mapped/tracked
     Error,
 }

@@ -1,5 +1,6 @@
 use std::{
-    cell::Cell,
+    cell::RefCell,
+    collections::HashMap,
     env,
     os::unix::process::CommandExt,
     path::Path,
@@ -9,7 +10,10 @@ use std::{
     time::Duration,
 };
 
-use crate::model::types::PageStatus;
+use crate::model::{
+    builder::{Builder, now},
+    types::{Event, PageStatus, Profile},
+};
 use crate::{
     collect::{alloc::Tracer, page::Sampler},
     config,
@@ -27,12 +31,14 @@ enum Target {
 
 struct Args {
     epoch: u64,
+    logging: bool,
     target: Target,
 }
 
 fn parse_args() -> Args {
     let mut epoch: u64 = config::EPOCH;
     let mut target: Option<Target> = None;
+    let mut logging: bool = true;
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -40,6 +46,7 @@ fn parse_args() -> Args {
             Some(("--epoch", ms)) => epoch = ms.parse().expect(USAGE),
             Some(("--pid", pid)) => target = Some(Target::Pid(pid.parse().expect(USAGE))),
             Some(("--path", path)) => target = Some(Target::Path(path.into(), Vec::new())),
+            Some(("--logging", l)) => logging = l == "true",
             _ if arg.starts_with("--") => panic!("unknown option {arg}\n{USAGE}"),
 
             // bare path
@@ -51,6 +58,7 @@ fn parse_args() -> Args {
     }
 
     Args {
+        logging,
         epoch,
         target: target.expect(USAGE),
     }
@@ -69,6 +77,18 @@ fn spawn(path: &str, args: &[String]) -> Child {
     .unwrap()
 }
 
+pub fn print_events(events: &Vec<Event>, statuses: &HashMap<usize, PageStatus>) {
+    let count = |status| statuses.values().filter(|&s| *s == status).count();
+
+    println!(
+        "events {:6} hot {:6} cold {:6} not resident {:6}",
+        events.len(),
+        count(PageStatus::Hot),
+        count(PageStatus::Cold),
+        count(PageStatus::NotResident),
+    );
+}
+
 pub fn run() {
     let args: Args = parse_args();
 
@@ -83,33 +103,49 @@ pub fn run() {
         }
     };
 
-    let events = Rc::new(Cell::new(0));
-    let counter = events.clone();
+    // event buffer
+    let pending: Rc<RefCell<Vec<Event>>> = Rc::default();
+    let sink = pending.clone();
+
+    // tracer callback
+    let on_event = move |e| sink.borrow_mut().push(e);
 
     // ebpf allocation tracer
-    let on_event = move |_| counter.set(counter.get() + 1);
     let tracer: Tracer = Tracer::attach(pid, on_event).unwrap();
 
     // idle page sampler
     let sampler = Sampler::attach(pid).unwrap();
+    sampler.sample().unwrap();
 
     let mut running = || match &mut child {
         // spawned child: try_wait reaps it
         Some(child) => child.try_wait().unwrap().is_none(),
         None => Path::new(&format!("/proc/{pid}")).exists(),
     };
-    while running() {
-        thread::sleep(Duration::from_millis(args.epoch));
-        tracer.consume().unwrap();
 
+    // profile builder
+    let mut builder = Builder::default();
+
+    while running() {
+        let t_start = now();
+        thread::sleep(Duration::from_millis(args.epoch));
+        // get pending events
+        tracer.consume().unwrap();
+        let events: Vec<Event> = pending.take();
+        // get page statuses
         let statuses = sampler.sample().unwrap();
-        let count = |status| statuses.values().filter(|&s| *s == status).count();
-        println!(
-            "events {:6} hot {:6} cold {:6} not resident {:6}",
-            events.get(),
-            count(PageStatus::Hot),
-            count(PageStatus::Cold),
-            count(PageStatus::NotResident),
-        );
+        if args.logging {
+            print_events(&events, &statuses);
+        }
+        // update builder
+        builder.epoch(t_start, now(), events, statuses);
+    }
+
+    // create final profile
+    tracer.consume().unwrap();
+    let profile: Profile = builder.finish(pending.take());
+
+    if args.logging {
+        println!("{profile}");
     }
 }
