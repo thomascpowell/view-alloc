@@ -88,6 +88,7 @@ name = "ra"
 version = "0.1.0"
 dependencies = [
  "libbpf-rs",
+ "libc",
 ]
 
 [[package]]

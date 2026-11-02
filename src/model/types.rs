@@ -16,7 +16,7 @@ struct Profile {
 pub type Time = u64;
 
 // VPN
-type PageId = usize;
+pub type PageId = usize;
 
 // index into Profile::allocations
 type AllocationId = usize;
@@ -76,7 +76,8 @@ struct Page {
     allocation_ids: Vec<AllocationId>,
 }
 
-enum PageStatus {
+#[derive(Debug, PartialEq)]
+pub enum PageStatus {
     Hot,
     Cold,
     NotResident,
