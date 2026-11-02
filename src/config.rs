@@ -1,1 +1,2 @@
-pub const EPOCH: u64 = 50; // in milliseconds
+// default epoch, in ms
+pub const EPOCH: u64 = 50;
