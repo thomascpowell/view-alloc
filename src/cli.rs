@@ -1,14 +1,16 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
-    env,
+    env, io,
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command},
+    process::{self, Child, Command},
     rc::Rc,
     thread,
     time::Duration,
 };
+
+use anyhow::{Context, Result, bail};
 
 use crate::model::{
     builder::Builder,
@@ -33,7 +35,7 @@ struct Args {
     target: Target,
 }
 
-fn parse_args() -> Args {
+fn parse_args() -> Result<Args> {
     let mut epoch: u64 = config::EPOCH;
     let mut target: Option<Target> = None;
     let mut logging: bool = true;
@@ -41,11 +43,13 @@ fn parse_args() -> Args {
 
     while let Some(arg) = args.next() {
         match arg.split_once('=') {
-            Some(("--epoch", ms)) => epoch = ms.parse().expect(USAGE),
-            Some(("--pid", pid)) => target = Some(Target::Pid(pid.parse().expect(USAGE))),
+            Some(("--epoch", ms)) => epoch = ms.parse().context("invalid --epoch")?,
+            Some(("--pid", pid)) => {
+                target = Some(Target::Pid(pid.parse().context("invalid --pid")?))
+            }
             Some(("--path", path)) => target = Some(Target::Path(path.into(), Vec::new())),
             Some(("--logging", l)) => logging = l == "true",
-            _ if arg.starts_with("--") => panic!("unknown option {arg}\n{USAGE}"),
+            _ if arg.starts_with("--") => bail!("unknown option {arg}"),
             _ => {
                 target = Some(Target::Path(arg, args.collect()));
                 break;
@@ -53,14 +57,14 @@ fn parse_args() -> Args {
         }
     }
 
-    Args {
+    Ok(Args {
         logging,
         epoch,
-        target: target.expect(USAGE),
-    }
+        target: target.context("no target")?,
+    })
 }
 
-fn spawn(path: &str, args: &[String]) -> Child {
+fn spawn(path: &str, args: &[String]) -> io::Result<Child> {
     unsafe {
         Command::new(path)
             .args(args)
@@ -70,7 +74,6 @@ fn spawn(path: &str, args: &[String]) -> Child {
             })
             .spawn()
     }
-    .unwrap()
 }
 
 pub fn print_epoch(epoch: EpochId, events: &Vec<Event>, statuses: &HashMap<usize, PageStatus>) {
@@ -92,15 +95,18 @@ pub fn print_epoch(epoch: EpochId, events: &Vec<Event>, statuses: &HashMap<usize
     );
 }
 
-pub fn run() {
-    let args: Args = parse_args();
+pub fn run() -> Result<()> {
+    let args: Args = parse_args().unwrap_or_else(|e| {
+        eprintln!("error: {e:#}\n{USAGE}");
+        process::exit(2);
+    });
 
     let (pid, mut child) = match args.target {
         // attach by existing pid
         Target::Pid(pid) => (pid, None),
         // attach by path -> spawn child
         Target::Path(path, path_args) => {
-            let child = spawn(&path, &path_args);
+            let child = spawn(&path, &path_args).with_context(|| format!("spawning {path}"))?;
             (child.id() as i32, Some(child))
         }
     };
@@ -113,11 +119,13 @@ pub fn run() {
     let on_event = move |e| sink.borrow_mut().push(e);
 
     // ebpf allocation tracer
-    let tracer: Tracer = Tracer::attach(pid, on_event).unwrap();
+    let tracer: Tracer =
+        Tracer::attach(pid, on_event).with_context(|| format!("attaching tracer to pid {pid}"))?;
 
     // idle page sampler
-    let sampler = Sampler::attach(pid).unwrap();
-    sampler.sample().unwrap();
+    let sampler =
+        Sampler::attach(pid).with_context(|| format!("attaching sampler to pid {pid}"))?;
+    sampler.sample().context("initial sample")?;
 
     let mut running = || match &mut child {
         // spawned child: try_wait reaps it
@@ -136,10 +144,10 @@ pub fn run() {
         let statuses = match sampler.sample() {
             Ok(statuses) => statuses,
             Err(_) if !running() => break, // case of exiting mid-sample
-            Err(e) => panic!("sample: {e}"), // temp error handling
+            Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
         };
         // get pending events
-        tracer.consume().unwrap();
+        tracer.consume().context("consuming events")?;
         let events: Vec<Event> = pending.take();
         if args.logging {
             print_epoch(epoch, &events, &statuses);
@@ -150,10 +158,12 @@ pub fn run() {
     }
 
     // create final profile
-    tracer.consume().unwrap();
+    tracer.consume().context("consuming events")?;
     let profile: Profile = builder.finish(pending.take());
 
     if args.logging {
         println!("{profile}");
     }
+
+    Ok(())
 }

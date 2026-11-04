@@ -1,4 +1,4 @@
-use std::{fs, thread, time::Duration};
+use std::{fs, io, thread, time::Duration};
 
 use libbpf_rs::{Link, MapCore, Object, ObjectBuilder, RingBuffer, RingBufferBuilder, UprobeOpts};
 
@@ -99,7 +99,7 @@ impl Tracer {
 }
 
 // find lib.c
-fn libc_path(pid: i32) -> std::io::Result<String> {
+fn libc_path(pid: i32) -> io::Result<String> {
     for _ in 0..5 {
         let maps = fs::read_to_string(format!("/proc/{pid}/maps"))?;
         if let Some(line) = maps.lines().find(|l| l.contains("/libc.so")) {
@@ -107,5 +107,8 @@ fn libc_path(pid: i32) -> std::io::Result<String> {
         }
         thread::sleep(Duration::from_millis(1));
     }
-    panic!("alloc.rs: can't find libc")
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "couldn't find libc'",
+    ))
 }
