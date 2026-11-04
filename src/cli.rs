@@ -12,7 +12,7 @@ use std::{
 
 use crate::model::{
     builder::Builder,
-    types::{Event, PageStatus, Profile, Time},
+    types::{EpochId, Event, Kind, PageStatus, Profile, Time},
 };
 use crate::{
     collect::{alloc::Tracer, page::Sampler},
@@ -73,12 +73,19 @@ fn spawn(path: &str, args: &[String]) -> Child {
     .unwrap()
 }
 
-pub fn print_events(events: &Vec<Event>, statuses: &HashMap<usize, PageStatus>) {
+pub fn print_epoch(epoch: EpochId, events: &Vec<Event>, statuses: &HashMap<usize, PageStatus>) {
     let count = |status| statuses.values().filter(|&s| *s == status).count();
+    let frees = events
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Free))
+        .count();
 
     println!(
-        "events {:6} hot {:6} cold {:6} not resident {:6}",
-        events.len(),
+        "epoch: {:5} | allocs: {:6} frees: {:6} | pages: {:6} hot: {:6} cold: {:6} not resident: {:6}",
+        epoch,
+        events.len() - frees,
+        frees,
+        statuses.len(),
         count(PageStatus::Hot),
         count(PageStatus::Cold),
         count(PageStatus::NotResident),
@@ -121,6 +128,7 @@ pub fn run() {
     // profile builder
     let mut builder = Builder::default();
 
+    let mut epoch: EpochId = 0;
     while running() {
         let t_start = Time::now();
         thread::sleep(Duration::from_millis(args.epoch));
@@ -134,10 +142,11 @@ pub fn run() {
         tracer.consume().unwrap();
         let events: Vec<Event> = pending.take();
         if args.logging {
-            print_events(&events, &statuses);
+            print_epoch(epoch, &events, &statuses);
         }
         // update builder
         builder.epoch(t_start, Time::now(), events, statuses);
+        epoch += 1;
     }
 
     // create final profile

@@ -16,7 +16,7 @@ impl Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "summary\nepochs {} allocations {} pages {}",
+            "epochs {} | allocations {} | pages {}",
             self.epochs.len(),
             self.allocations.len(),
             self.pages.len(),
