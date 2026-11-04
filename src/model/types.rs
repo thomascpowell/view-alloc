@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::HashMap, fmt::Display, ops::Sub, time::Duration};
 
 /**
  * Profile
@@ -25,7 +25,26 @@ impl Display for Profile {
 }
 
 // CLOCK_MONOTONIC (ns)
-pub type Time = u64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Time(pub u64);
+
+impl Time {
+    pub fn now() -> Self {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        Time(ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64)
+    }
+}
+
+impl Sub for Time {
+    type Output = Duration;
+    fn sub(self, rhs: Self) -> Duration {
+        Duration::from_nanos(self.0 - rhs.0)
+    }
+}
 
 pub const PAGE_SIZE: usize = 4096;
 

@@ -98,13 +98,3 @@ impl Builder {
         self.profile
     }
 }
-
-pub fn now() -> Time {
-    // CLOCK_MONOTONIC
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
-    ts.tv_sec as Time * 1_000_000_000 + ts.tv_nsec as Time
-}

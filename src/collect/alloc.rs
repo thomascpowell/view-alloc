@@ -2,7 +2,7 @@ use std::{fs, thread, time::Duration};
 
 use libbpf_rs::{Link, MapCore, Object, ObjectBuilder, RingBuffer, RingBufferBuilder, UprobeOpts};
 
-use crate::model::types::{Event, Kind};
+use crate::model::types::{Event, Kind, Time};
 
 /**
  * Allocation tracer using an eBPF.
@@ -35,7 +35,7 @@ struct RawEvent {
 impl From<RawEvent> for Event {
     fn from(e: RawEvent) -> Self {
         Event {
-            ts: e.ts,
+            ts: Time(e.ts),
             ptr: e.ptr as usize,
             old_ptr: e.old_ptr as usize,
             size: e.size as usize,

@@ -11,8 +11,8 @@ use std::{
 };
 
 use crate::model::{
-    builder::{Builder, now},
-    types::{Event, PageStatus, Profile},
+    builder::Builder,
+    types::{Event, PageStatus, Profile, Time},
 };
 use crate::{
     collect::{alloc::Tracer, page::Sampler},
@@ -23,9 +23,7 @@ const USAGE: &str =
     "usage: ra [--epoch=<ms>] (--pid=<pid> | --path=<program> | <program> [args...])";
 
 enum Target {
-    // args pass an existing pid
     Pid(i32),
-    // args pass program (and its args)
     Path(String, Vec<String>),
 }
 
@@ -48,8 +46,6 @@ fn parse_args() -> Args {
             Some(("--path", path)) => target = Some(Target::Path(path.into(), Vec::new())),
             Some(("--logging", l)) => logging = l == "true",
             _ if arg.starts_with("--") => panic!("unknown option {arg}\n{USAGE}"),
-
-            // bare path
             _ => {
                 target = Some(Target::Path(arg, args.collect()));
                 break;
@@ -95,7 +91,6 @@ pub fn run() {
     let (pid, mut child) = match args.target {
         // attach by existing pid
         Target::Pid(pid) => (pid, None),
-
         // attach by path -> spawn child
         Target::Path(path, path_args) => {
             let child = spawn(&path, &path_args);
@@ -127,18 +122,22 @@ pub fn run() {
     let mut builder = Builder::default();
 
     while running() {
-        let t_start = now();
+        let t_start = Time::now();
         thread::sleep(Duration::from_millis(args.epoch));
+        // get page statuses
+        let statuses = match sampler.sample() {
+            Ok(statuses) => statuses,
+            Err(_) if !running() => break, // case of exiting mid-sample
+            Err(e) => panic!("sample: {e}"), // temp error handling
+        };
         // get pending events
         tracer.consume().unwrap();
         let events: Vec<Event> = pending.take();
-        // get page statuses
-        let statuses = sampler.sample().unwrap();
         if args.logging {
             print_events(&events, &statuses);
         }
         // update builder
-        builder.epoch(t_start, now(), events, statuses);
+        builder.epoch(t_start, Time::now(), events, statuses);
     }
 
     // create final profile
