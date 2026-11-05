@@ -1,8 +1,6 @@
-use std::{fs, io};
-
-use libbpf_rs::{Link, MapCore, Object, ObjectBuilder, RingBuffer, RingBufferBuilder, UprobeOpts};
-
 use crate::model::types::{Event, Kind, Time};
+use libbpf_rs::{Link, MapCore, Object, ObjectBuilder, RingBuffer, RingBufferBuilder, UprobeOpts};
+use std::{cell::RefCell, fs, io, rc::Rc};
 
 /**
  * Allocation tracer using an eBPF.
@@ -53,13 +51,14 @@ impl From<RawEvent> for Event {
 
 pub struct Tracer {
     rb: RingBuffer<'static>,
+    pending: Rc<RefCell<Vec<Event>>>,
     // from libbpf_rs, used for modeling ownership
     _links: Vec<Link>,
     _obj: Object,
 }
 
 impl Tracer {
-    pub fn attach(pid: i32, mut on_event: impl FnMut(Event) + 'static) -> libbpf_rs::Result<Self> {
+    pub fn attach(pid: i32) -> libbpf_rs::Result<Self> {
         let obj = ObjectBuilder::default().open_memory(BPF_OBJ)?.load()?;
         let libc = libc_path(pid)?;
 
@@ -78,23 +77,27 @@ impl Tracer {
         let mut builder = RingBufferBuilder::new();
 
         // register the callback
+        let pending: Rc<RefCell<Vec<Event>>> = Rc::default();
+        let sink = pending.clone();
         builder.add(&map, move |data: &[u8]| {
             let raw_event = unsafe { (data.as_ptr() as *const RawEvent).read_unaligned() };
-            on_event(raw_event.into());
+            sink.borrow_mut().push(raw_event.into());
             return 0;
         })?;
         let rb = builder.build()?;
 
         Ok(Self {
             rb,
+            pending,
             _links: links,
             _obj: obj,
         })
     }
 
     // consumes everything in the ring buffer
-    pub fn consume(&self) -> libbpf_rs::Result<()> {
-        self.rb.consume()
+    pub fn consume(&self) -> libbpf_rs::Result<Vec<Event>> {
+        self.rb.consume()?;
+        Ok(self.pending.take())
     }
 }
 
