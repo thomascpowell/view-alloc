@@ -4,7 +4,7 @@ use crate::model::{
     types::{EpochId, Event, Kind, PageId, PageStatus, Profile, Time},
 };
 use anyhow::{Context, Result};
-use std::{collections::HashMap, fs, path::Path, thread, time::Duration};
+use std::{collections::HashMap, fs, io, path::Path, time::Duration};
 
 /**
  * Data collection loop.
@@ -30,10 +30,9 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
     let mut builder = Builder::default();
 
     let mut epoch: EpochId = 0;
-    while running() {
-        let t_start = Time::now();
-        thread::sleep(epoch_length);
+    let mut t_start = Time::now();
 
+    while running() && !wait_for_enter(epoch_length) {
         // get page statuses
         let statuses = match sampler.sample() {
             Ok(statuses) => statuses,
@@ -53,13 +52,28 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
             print_epoch(epoch, &events, &statuses);
         }
         // update builder
-        builder.epoch(t_start, Time::now(), events, statuses);
+        let t_end = Time::now();
+        builder.epoch(t_start, t_end, events, statuses);
+        t_start = t_end;
         epoch += 1;
     }
 
     // create final profile
     let events = tracer.consume().context("consuming events")?;
     Ok(builder.finish(events, maps))
+}
+
+fn wait_for_enter(timeout: Duration) -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let ready = unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) } > 0;
+    if ready {
+        let _ = io::stdin().read_line(&mut String::new());
+    }
+    ready
 }
 
 fn print_epoch(epoch: EpochId, events: &[Event], statuses: &HashMap<PageId, PageStatus>) {
