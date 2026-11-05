@@ -4,7 +4,7 @@ use crate::model::{
     types::{EpochId, Event, Kind, PageId, PageStatus, Profile, Time},
 };
 use anyhow::{Context, Result};
-use std::{collections::HashMap, path::Path, thread, time::Duration};
+use std::{collections::HashMap, fs, path::Path, thread, time::Duration};
 
 /**
  * Data collection loop.
@@ -22,6 +22,10 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
     let proc_dir = format!("/proc/{pid}");
     let running = || Path::new(&proc_dir).exists();
 
+    // memory map snapshot, kept for symbolization after the target exits
+    let maps_path = format!("{proc_dir}/maps");
+    let mut maps = fs::read_to_string(&maps_path).context("reading maps")?;
+
     // profile builder
     let mut builder = Builder::default();
 
@@ -29,12 +33,20 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
     while running() {
         let t_start = Time::now();
         thread::sleep(epoch_length);
+
         // get page statuses
         let statuses = match sampler.sample() {
             Ok(statuses) => statuses,
             Err(_) if !running() => break, // case: exiting mid-sample
             Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
         };
+
+        // refresh snapshot
+        maps = fs::read_to_string(&maps_path)
+            .ok()
+            .filter(|m| !m.is_empty())
+            .unwrap_or(maps);
+
         // get pending events
         let events = tracer.consume().context("consuming events")?;
         if logging {
@@ -47,7 +59,7 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
 
     // create final profile
     let events = tracer.consume().context("consuming events")?;
-    Ok(builder.finish(events))
+    Ok(builder.finish(events, maps))
 }
 
 fn print_epoch(epoch: EpochId, events: &[Event], statuses: &HashMap<PageId, PageStatus>) {

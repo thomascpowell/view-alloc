@@ -10,6 +10,7 @@ pub struct Profile {
     pub epochs: Vec<Epoch>,
     pub allocations: Vec<Allocation>,
     pub pages: HashMap<PageId, Page>,
+    pub maps: String,
 }
 
 impl Profile {

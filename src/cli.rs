@@ -1,4 +1,4 @@
-use crate::{collect, config, model::types::Profile, view};
+use crate::{collect, model::types::Profile, view};
 use anyhow::{Context, Result, anyhow, bail};
 use std::{env, process::exit, time::Duration};
 
@@ -12,7 +12,7 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args> {
-    let mut epoch: u64 = config::EPOCH;
+    let mut epoch: u64 = 50;
     let mut pid: Option<i32> = None;
     let mut logging: bool = true;
     let mut skip_tui: bool = false;

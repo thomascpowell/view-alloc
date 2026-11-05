@@ -76,7 +76,8 @@ impl Builder {
         });
     }
 
-    pub fn finish(mut self, events: Vec<Event>) -> Profile {
+    pub fn finish(mut self, events: Vec<Event>, maps: String) -> Profile {
+        self.profile.maps = maps;
         for e in events {
             self.event(e);
         }
