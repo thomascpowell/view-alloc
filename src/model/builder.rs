@@ -67,7 +67,7 @@ impl Builder {
         // track the new allocation
         self.live.insert(e.ptr, allocations.len());
         allocations.push(Allocation {
-            instruction_address: e.caller,
+            caller: e.caller,
             base: e.ptr,
             bound: e.ptr + e.size,
             t_allocated: e.ts,

@@ -12,6 +12,20 @@ pub struct Profile {
     pub pages: HashMap<PageId, Page>,
 }
 
+impl Profile {
+    pub fn allocations_at(&self, page_id: PageId, epoch_id: EpochId) -> Vec<AllocationId> {
+        let epoch = &self.epochs[epoch_id];
+        let Some(page) = self.pages.get(&page_id) else {
+            return Vec::new();
+        };
+        page.allocation_ids
+            .iter()
+            .copied()
+            .filter(|&id| self.allocations[id].live_during(epoch))
+            .collect()
+    }
+}
+
 impl Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -96,13 +110,17 @@ pub struct Allocation {
     pub base: usize,
     pub bound: usize,
 
-    pub instruction_address: usize,
+    pub caller: usize,
     pub t_allocated: Time,
     pub t_freed: Option<Time>,
     pub realloc_of: Option<AllocationId>,
 }
 
 impl Allocation {
+    pub fn live_during(&self, epoch: &Epoch) -> bool {
+        self.t_allocated < epoch.t_end && self.t_freed.is_none_or(|t| t > epoch.t_start)
+    }
+
     pub fn page_range(&self) -> (PageId, PageId) {
         let start = self.base / PAGE_SIZE;
         let end = self.bound.max(self.base + 1).div_ceil(PAGE_SIZE);
@@ -120,6 +138,7 @@ pub struct Page {
     pub first_epoch: EpochId,
     // statuses[i]: epoch first_epoch + i
     pub statuses: Vec<PageStatus>,
+    // every allocation that ever covered this page
     pub allocation_ids: Vec<AllocationId>,
 }
 
@@ -142,5 +161,4 @@ pub enum PageStatus {
     Cold,
     NotResident,
     Unmapped, // not mapped/tracked
-    Error,
 }
