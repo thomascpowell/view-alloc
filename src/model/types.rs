@@ -78,7 +78,7 @@ pub struct Event {
     pub kind: Kind,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Kind {
     Malloc,
     Free,

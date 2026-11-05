@@ -1,16 +1,6 @@
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    env, io,
-    os::unix::process::CommandExt,
-    path::Path,
-    process::{self, Child, Command},
-    rc::Rc,
-    thread,
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, env, path::Path, rc::Rc, thread, time::Duration};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 use crate::model::{
     builder::Builder,
@@ -21,70 +11,41 @@ use crate::{
     config,
 };
 
-const USAGE: &str =
-    "usage: ra [--epoch=<ms>] (--pid=<pid> | --path=<program> | <program> [args...])";
-
-enum Target {
-    Pid(i32),
-    Path(String, Vec<String>),
-}
+const USAGE: &str = "usage: ra [--epoch=<ms>] [--logging=<bool>] --pid=<pid>";
 
 struct Args {
     epoch: u64,
     logging: bool,
-    target: Target,
+    pid: i32,
 }
 
 fn parse_args() -> Result<Args> {
     let mut epoch: u64 = config::EPOCH;
-    let mut target: Option<Target> = None;
+    let mut pid: Option<i32> = None;
     let mut logging: bool = true;
-    let mut args = env::args().skip(1);
 
-    while let Some(arg) = args.next() {
+    for arg in env::args().skip(1) {
         match arg.split_once('=') {
             Some(("--epoch", ms)) => epoch = ms.parse().context("invalid --epoch")?,
-            Some(("--pid", pid)) => {
-                target = Some(Target::Pid(pid.parse().context("invalid --pid")?))
-            }
-            Some(("--path", path)) => target = Some(Target::Path(path.into(), Vec::new())),
+            Some(("--pid", p)) => pid = Some(p.parse().context("invalid --pid")?),
             Some(("--logging", l)) => logging = l == "true",
-            _ if arg.starts_with("--") => bail!("unknown option {arg}"),
-            _ => {
-                target = Some(Target::Path(arg, args.collect()));
-                break;
-            }
+            _ => bail!("unknown argument {arg}"),
         }
     }
 
     Ok(Args {
         logging,
         epoch,
-        target: target.context("no target")?,
+        pid: pid.context("no --pid")?,
     })
-}
-
-fn spawn(path: &str, args: &[String]) -> io::Result<Child> {
-    unsafe {
-        Command::new(path)
-            .args(args)
-            .pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            })
-            .spawn()
-    }
 }
 
 pub fn print_epoch(epoch: EpochId, events: &Vec<Event>, statuses: &HashMap<usize, PageStatus>) {
     let count = |status| statuses.values().filter(|&s| *s == status).count();
-    let frees = events
-        .iter()
-        .filter(|e| matches!(e.kind, Kind::Free))
-        .count();
+    let frees = events.iter().filter(|e| e.kind == Kind::Free).count();
 
     println!(
-        "epoch: {:5} | allocs: {:6} frees: {:6} | pages: {:6} hot: {:6} cold: {:6} not resident: {:6}",
+        "{:5} | allocs: {:6} frees: {:6} | total pages: {:6} | hot: {:6} cold: {:6} absent: {:6}",
         epoch,
         events.len() - frees,
         frees,
@@ -96,20 +57,8 @@ pub fn print_epoch(epoch: EpochId, events: &Vec<Event>, statuses: &HashMap<usize
 }
 
 pub fn run() -> Result<()> {
-    let args: Args = parse_args().unwrap_or_else(|e| {
-        eprintln!("error: {e:#}\n{USAGE}");
-        process::exit(2);
-    });
-
-    let (pid, mut child) = match args.target {
-        // attach by existing pid
-        Target::Pid(pid) => (pid, None),
-        // attach by path -> spawn child
-        Target::Path(path, path_args) => {
-            let child = spawn(&path, &path_args).with_context(|| format!("spawning {path}"))?;
-            (child.id() as i32, Some(child))
-        }
-    };
+    let args: Args = parse_args().map_err(|e| anyhow!("{e:#}\n{USAGE}"))?;
+    let pid = args.pid;
 
     // event buffer
     let pending: Rc<RefCell<Vec<Event>>> = Rc::default();
@@ -127,11 +76,8 @@ pub fn run() -> Result<()> {
         Sampler::attach(pid).with_context(|| format!("attaching sampler to pid {pid}"))?;
     sampler.sample().context("initial sample")?;
 
-    let mut running = || match &mut child {
-        // spawned child: try_wait reaps it
-        Some(child) => child.try_wait().unwrap().is_none(),
-        None => Path::new(&format!("/proc/{pid}")).exists(),
-    };
+    let proc_dir = format!("/proc/{pid}");
+    let running = || Path::new(&proc_dir).exists();
 
     // profile builder
     let mut builder = Builder::default();
@@ -143,7 +89,7 @@ pub fn run() -> Result<()> {
         // get page statuses
         let statuses = match sampler.sample() {
             Ok(statuses) => statuses,
-            Err(_) if !running() => break, // case of exiting mid-sample
+            Err(_) if !running() => break, // case: exiting mid-sample
             Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
         };
         // get pending events
