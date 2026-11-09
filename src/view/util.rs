@@ -1,0 +1,81 @@
+use std::ops::Range;
+
+use crate::model::types::{Allocation, EpochId, PageStatus, Profile, Time};
+
+/**
+ * Formatting and small queries shared by the views.
+ * */
+
+// time relative to the start of the first epoch
+pub fn time(profile: &Profile, t: Time) -> String {
+    let t0 = profile.epochs.first().map_or(t, |e| e.t_start);
+    let ns = t.0 as i128 - t0.0 as i128;
+    let sign = if ns < 0 { '-' } else { '+' };
+    format!("{sign}{:.4}s", ns.unsigned_abs() as f64 / 1e9)
+}
+
+pub fn size(bytes: usize) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{v:.1} {}", UNITS[unit])
+    }
+}
+
+pub fn addr(a: usize) -> String {
+    format!("{a:#x}")
+}
+
+// "a–b" for a non-empty epoch range
+pub fn epochs(r: &Range<EpochId>) -> String {
+    match r.len() {
+        0 => "none".into(),
+        1 => format!("{}", r.start),
+        _ => format!("{}–{}", r.start, r.end - 1),
+    }
+}
+
+// [t_start, t_end) covered by a non-empty epoch range
+pub fn window(profile: &Profile, r: &Range<EpochId>) -> (Time, Time) {
+    (
+        profile.epochs[r.start].t_start,
+        profile.epochs[r.end - 1].t_end,
+    )
+}
+
+// epoch containing t
+pub fn epoch_at(profile: &Profile, t: Time) -> Option<EpochId> {
+    let i = profile.epochs.partition_point(|e| e.t_end <= t);
+    profile.epochs.get(i).filter(|e| e.t_start <= t).map(|_| i)
+}
+
+// epochs the allocation is live during
+pub fn lifetime(profile: &Profile, a: &Allocation) -> Range<EpochId> {
+    let epochs = &profile.epochs;
+    let start = epochs.partition_point(|e| e.t_end <= a.t_allocated);
+    let end = a
+        .t_freed
+        .map_or(epochs.len(), |t| epochs.partition_point(|e| e.t_start < t));
+    start..end.max(start)
+}
+
+// hot (page, epoch) samples on the allocation's pages while it was live
+pub fn hot_page_epochs(profile: &Profile, a: &Allocation) -> usize {
+    let life = lifetime(profile, a);
+    let (start, end) = a.page_range();
+    (start..end)
+        .filter_map(|id| profile.pages.get(&id))
+        .map(|page| {
+            life.clone()
+                .filter(|&e| page.status(e) == PageStatus::Hot)
+                .count()
+        })
+        .sum()
+}

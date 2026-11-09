@@ -1,0 +1,449 @@
+use std::{ops::Range, rc::Rc};
+
+use ratatui::{
+    crossterm::event::{
+        KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    },
+    layout::{Position, Rect},
+};
+
+use super::{
+    detail::{self, DLine},
+    heatmap::{Heat, Scale},
+    util,
+};
+use crate::model::types::{AllocationId, EpochId, PageId, Profile};
+
+/**
+ * Viewer state and input handling.
+ * */
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Heatmap,
+    Allocs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Cell {
+        rows: Range<usize>,
+        epochs: Range<EpochId>,
+    },
+    Page(PageId),
+    Alloc(AllocationId),
+    // caller address
+    Site(usize),
+}
+
+// an open detail view
+pub struct Detail {
+    pub target: Target,
+    // epochs of the cell this was opened from
+    pub context: Option<Range<EpochId>>,
+    pub scroll: Scroll,
+    // built lines and the width they were built for
+    cache: Option<(usize, Rc<Vec<DLine>>)>,
+}
+
+// cursor within a list, and the window of it on screen
+#[derive(Default, Clone, Debug)]
+pub struct Scroll {
+    pub cursor: usize,
+    pub offset: usize,
+    // visible length at the last draw
+    pub view: usize,
+}
+
+impl Scroll {
+    pub fn by(&mut self, delta: isize, len: usize) {
+        self.cursor = self
+            .cursor
+            .saturating_add_signed(delta)
+            .min(len.saturating_sub(1));
+    }
+
+    pub fn to(&mut self, i: usize, len: usize) {
+        self.cursor = i.min(len.saturating_sub(1));
+    }
+
+    // clamp the cursor and scroll so it is visible
+    pub fn fit(&mut self, view: usize, len: usize) {
+        self.view = view;
+        self.cursor = self.cursor.min(len.saturating_sub(1));
+        if self.cursor < self.offset {
+            self.offset = self.cursor;
+        } else if view > 0 && self.cursor >= self.offset + view {
+            self.offset = self.cursor + 1 - view;
+        }
+        self.offset = self.offset.min(len.saturating_sub(view));
+    }
+
+    pub fn visible(&self, len: usize) -> Range<usize> {
+        self.offset.min(len)..(self.offset + self.view).min(len)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Motion {
+    Down(usize),
+    Up(usize),
+    Left(usize),
+    Right(usize),
+    Top,
+    Bottom,
+    Start,
+    End,
+    HalfDown,
+    HalfUp,
+    PageDown,
+    PageUp,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Zoom {
+    In,
+    Out,
+}
+
+impl Zoom {
+    // items per cell after zooming from cur, at most max
+    fn step(self, cur: usize, max: usize) -> Scale {
+        match self {
+            Zoom::In => Scale::Fixed((cur / 2).max(1)),
+            Zoom::Out => Scale::Fixed((cur * 2).min(max.max(1))),
+        }
+    }
+}
+
+fn vertical(s: &mut Scroll, m: Motion, len: usize) {
+    let half = (s.view / 2).max(1) as isize;
+    let page = s.view.max(1) as isize;
+    match m {
+        Motion::Down(n) => s.by(n as isize, len),
+        Motion::Up(n) => s.by(-(n as isize), len),
+        Motion::Top => s.to(0, len),
+        Motion::Bottom => s.to(len.saturating_sub(1), len),
+        Motion::HalfDown => s.by(half, len),
+        Motion::HalfUp => s.by(-half, len),
+        Motion::PageDown => s.by(page, len),
+        Motion::PageUp => s.by(-page, len),
+        Motion::Left(_) | Motion::Right(_) | Motion::Start | Motion::End => {}
+    }
+}
+
+pub struct App<'a> {
+    pub profile: &'a Profile,
+    // sampled pages in address order (heatmap rows)
+    pub pages: Vec<PageId>,
+    pub tab: Tab,
+    pub heat: Heat,
+    pub allocs: Scroll,
+    // detail views over the current tab, top is shown
+    pub stack: Vec<Detail>,
+    forward: Vec<Detail>,
+    pub help: bool,
+    pub quit: bool,
+    // first key of a two-key command (g)
+    pub pending: Option<char>,
+    // areas at the last draw, for sizing and mouse hits
+    pub body: Rect,
+    pub allocs_area: Rect,
+    pub detail_area: Rect,
+}
+
+impl<'a> App<'a> {
+    pub fn new(profile: &'a Profile) -> Self {
+        let mut pages: Vec<PageId> = profile.pages.keys().copied().collect();
+        pages.sort_unstable();
+        App {
+            profile,
+            pages,
+            tab: Tab::Heatmap,
+            heat: Heat::default(),
+            allocs: Scroll::default(),
+            stack: Vec::new(),
+            forward: Vec::new(),
+            help: false,
+            quit: false,
+            pending: None,
+            body: Rect::default(),
+            allocs_area: Rect::default(),
+            detail_area: Rect::default(),
+        }
+    }
+
+    // lines of the top detail view, built at most once per width
+    pub fn lines(&mut self) -> Rc<Vec<DLine>> {
+        let width = self.body.width.saturating_sub(2) as usize;
+        let Some(top) = self.stack.last() else {
+            return Rc::default();
+        };
+        if let Some((w, lines)) = &top.cache
+            && *w == width
+        {
+            return lines.clone();
+        }
+        let lines = Rc::new(detail::build(self, top, width));
+        if let Some(top) = self.stack.last_mut() {
+            top.cache = Some((width, lines.clone()));
+        }
+        lines
+    }
+
+    pub fn key(&mut self, k: KeyEvent) {
+        if k.kind != KeyEventKind::Press {
+            return;
+        }
+        if self.help {
+            self.help = false;
+            return;
+        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+
+        if let Some(first) = self.pending.take() {
+            match (first, k.code) {
+                ('g', KeyCode::Char('g')) => self.motion(Motion::Top),
+                ('g', KeyCode::Char('t' | 'T')) => self.switch(self.other_tab()),
+                _ => {}
+            }
+            return;
+        }
+
+        match k.code {
+            KeyCode::Char('c') if ctrl => self.quit = true,
+            KeyCode::Char('d') if ctrl => self.motion(Motion::HalfDown),
+            KeyCode::Char('u') if ctrl => self.motion(Motion::HalfUp),
+            KeyCode::Char('f') if ctrl => self.motion(Motion::PageDown),
+            KeyCode::Char('b') if ctrl => self.motion(Motion::PageUp),
+            _ if ctrl => {}
+            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('g') => self.pending = Some('g'),
+            KeyCode::Char('1') => self.switch(Tab::Heatmap),
+            KeyCode::Char('2') => self.switch(Tab::Allocs),
+            KeyCode::Esc | KeyCode::Backspace => self.back(),
+            KeyCode::Tab => self.forward(),
+            KeyCode::Enter => self.open(),
+            KeyCode::Char('j') | KeyCode::Down => self.motion(Motion::Down(1)),
+            KeyCode::Char('k') | KeyCode::Up => self.motion(Motion::Up(1)),
+            KeyCode::Char('h') | KeyCode::Left => self.motion(Motion::Left(1)),
+            KeyCode::Char('l') | KeyCode::Right => self.motion(Motion::Right(1)),
+            KeyCode::Char('G') => self.motion(Motion::Bottom),
+            KeyCode::Char('0') | KeyCode::Home => self.motion(Motion::Start),
+            KeyCode::Char('$') | KeyCode::End => self.motion(Motion::End),
+            KeyCode::PageDown => self.motion(Motion::PageDown),
+            KeyCode::PageUp => self.motion(Motion::PageUp),
+            KeyCode::Char('+') => self.zoom_epochs(Zoom::In),
+            KeyCode::Char('-') => self.zoom_epochs(Zoom::Out),
+            KeyCode::Char('>') => self.zoom_pages(Zoom::In),
+            KeyCode::Char('<') => self.zoom_pages(Zoom::Out),
+            KeyCode::Char('=') => self.fit(),
+            _ => {}
+        }
+    }
+
+    pub fn mouse(&mut self, m: MouseEvent) {
+        match m.kind {
+            MouseEventKind::ScrollDown if !self.help => self.motion(Motion::Down(3)),
+            MouseEventKind::ScrollUp if !self.help => self.motion(Motion::Up(3)),
+            MouseEventKind::Down(MouseButton::Left) => self.click(m.column, m.row),
+            _ => {}
+        }
+    }
+
+    // select whatever is under (x, y) and open it
+    fn click(&mut self, x: u16, y: u16) {
+        self.pending = None;
+        if self.help {
+            self.help = false;
+            return;
+        }
+        let pos = Position { x, y };
+
+        if !self.stack.is_empty() {
+            if self.detail_area.contains(pos) {
+                let len = self.lines().len();
+                let area = self.detail_area;
+                let s = &mut self.stack.last_mut().expect("non-empty").scroll;
+                let i = s.offset + (y - area.y) as usize;
+                if i < len {
+                    s.to(i, len);
+                    self.open();
+                }
+            }
+            return;
+        }
+
+        match self.tab {
+            Tab::Heatmap if self.heat.area.contains(pos) => {
+                let (nrows, ncols) = self.heat.dims(self.pages.len(), self.profile.epochs.len());
+                let (r, c) = (
+                    self.heat.rows.offset + (y - self.heat.area.y) as usize,
+                    self.heat.cols.offset + (x - self.heat.area.x) as usize,
+                );
+                if r < nrows && c < ncols {
+                    self.heat.rows.to(r, nrows);
+                    self.heat.cols.to(c, ncols);
+                    self.open();
+                }
+            }
+            Tab::Allocs if self.allocs_area.contains(pos) => {
+                let n = self.profile.allocations.len();
+                let i = self.allocs.offset + (y - self.allocs_area.y) as usize;
+                if i < n {
+                    self.allocs.to(i, n);
+                    self.open();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn other_tab(&self) -> Tab {
+        match self.tab {
+            Tab::Heatmap => Tab::Allocs,
+            Tab::Allocs => Tab::Heatmap,
+        }
+    }
+
+    fn switch(&mut self, tab: Tab) {
+        self.tab = tab;
+        self.stack.clear();
+        self.forward.clear();
+    }
+
+    fn motion(&mut self, m: Motion) {
+        if !self.stack.is_empty() {
+            let lines = self.lines();
+            let s = &mut self.stack.last_mut().expect("non-empty").scroll;
+            let link = |i: &usize| lines[*i].link.is_some();
+            let hop = match m {
+                Motion::Down(1) => (s.cursor + 1..lines.len()).find(link),
+                Motion::Up(1) => (0..s.cursor).rev().find(link),
+                _ => None,
+            };
+            match hop {
+                Some(i) => s.to(i, lines.len()),
+                None => vertical(s, m, lines.len()),
+            }
+            return;
+        }
+        match self.tab {
+            Tab::Allocs => vertical(&mut self.allocs, m, self.profile.allocations.len()),
+            Tab::Heatmap => {
+                let (nrows, ncols) = self.heat.dims(self.pages.len(), self.profile.epochs.len());
+                let cols = &mut self.heat.cols;
+                match m {
+                    Motion::Left(n) => cols.by(-(n as isize), ncols),
+                    Motion::Right(n) => cols.by(n as isize, ncols),
+                    Motion::Start => cols.to(0, ncols),
+                    Motion::End => cols.to(ncols.saturating_sub(1), ncols),
+                    _ => vertical(&mut self.heat.rows, m, nrows),
+                }
+            }
+        }
+    }
+
+    fn zoom_pages(&mut self, z: Zoom) {
+        if self.tab != Tab::Heatmap || !self.stack.is_empty() {
+            return;
+        }
+        let (n, m) = (self.pages.len(), self.profile.epochs.len());
+        let ppr = z.step(self.heat.ppr_eff, n);
+        self.heat.rescale(ppr, self.heat.epc, n, m);
+    }
+
+    fn zoom_epochs(&mut self, z: Zoom) {
+        if self.tab != Tab::Heatmap || !self.stack.is_empty() {
+            return;
+        }
+        let (n, m) = (self.pages.len(), self.profile.epochs.len());
+        let epc = z.step(self.heat.epc_eff, m);
+        self.heat.rescale(self.heat.ppr, epc, n, m);
+    }
+
+    fn fit(&mut self) {
+        if self.tab == Tab::Heatmap && self.stack.is_empty() {
+            self.heat.rescale(
+                Scale::Fit,
+                Scale::Fit,
+                self.pages.len(),
+                self.profile.epochs.len(),
+            );
+        }
+    }
+
+    fn open(&mut self) {
+        let (target, context) = if !self.stack.is_empty() {
+            let lines = self.lines();
+            let top = self.stack.last().expect("non-empty");
+            let Some(target) = lines.get(top.scroll.cursor).and_then(|d| d.link.clone()) else {
+                return;
+            };
+            let context = match &top.target {
+                Target::Cell { epochs, .. } => Some(epochs.clone()),
+                Target::Alloc(id) => {
+                    Some(util::lifetime(self.profile, &self.profile.allocations[*id]))
+                }
+                _ => None,
+            };
+            (target, context)
+        } else {
+            match self.tab {
+                Tab::Heatmap => {
+                    let (n, m) = (self.pages.len(), self.profile.epochs.len());
+                    if n == 0 || m == 0 {
+                        return;
+                    }
+                    let (rows, epochs) = self.heat.cursor(n, m);
+                    (Target::Cell { rows, epochs }, None)
+                }
+                Tab::Allocs => {
+                    if self.profile.allocations.is_empty() {
+                        return;
+                    }
+                    (Target::Alloc(self.allocs.cursor), None)
+                }
+            }
+        };
+        self.push(target, context);
+    }
+
+    pub fn push(&mut self, target: Target, context: Option<Range<EpochId>>) {
+        self.forward.clear();
+        self.stack.push(Detail {
+            target,
+            context,
+            scroll: Scroll::default(),
+            cache: None,
+        });
+        let lines = self.lines();
+        if let Some(i) = lines.iter().position(|d| d.link.is_some()) {
+            self.stack.last_mut().expect("just pushed").scroll.cursor = i;
+        }
+    }
+
+    fn back(&mut self) {
+        if let Some(d) = self.stack.pop() {
+            self.forward.push(d);
+        }
+    }
+
+    fn forward(&mut self) {
+        if let Some(d) = self.forward.pop() {
+            self.stack.push(d);
+        }
+    }
+
+    // breadcrumb of the current view
+    pub fn path(&self) -> Vec<String> {
+        let tab = match self.tab {
+            Tab::Heatmap => "heatmap",
+            Tab::Allocs => "allocations",
+        };
+        std::iter::once(tab.to_string())
+            .chain(self.stack.iter().map(|d| detail::title(self, &d.target)))
+            .collect()
+    }
+}

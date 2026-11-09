@@ -119,7 +119,12 @@ pub struct Allocation {
 
 impl Allocation {
     pub fn live_during(&self, epoch: &Epoch) -> bool {
-        self.t_allocated < epoch.t_end && self.t_freed.is_none_or(|t| t > epoch.t_start)
+        self.live_between(epoch.t_start, epoch.t_end)
+    }
+
+    // overlaps [t_start, t_end)
+    pub fn live_between(&self, t_start: Time, t_end: Time) -> bool {
+        self.t_allocated < t_end && self.t_freed.is_none_or(|t| t > t_start)
     }
 
     pub fn page_range(&self) -> (PageId, PageId) {

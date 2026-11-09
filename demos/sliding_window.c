@@ -22,7 +22,7 @@ void write_range(int left, int right, char *pages[]) {
 int main(void) {
   static char *pages[PAGES];
   printf("pid %d\n", getpid());
-  sleep(1);
+  sleep(10);
 
   for (int i = 0; i < PAGES; i++) {
     pages[i] = malloc(PAGE_SIZE);

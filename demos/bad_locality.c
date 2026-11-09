@@ -9,7 +9,7 @@ long *test[N];
 int main(void) {
   static long *hot[N];
   printf("pid %d\n", getpid());
-  sleep(1);
+  sleep(10);
 
   for (int i = 0; i < N; i++) {
     hot[i] = malloc(sizeof(long));
