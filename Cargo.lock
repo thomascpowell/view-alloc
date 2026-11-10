@@ -525,16 +525,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ra"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libbpf-rs",
- "libc",
- "ratatui",
-]
-
-[[package]]
 name = "ratatui"
 version = "0.30.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -853,6 +843,16 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "view_alloc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libbpf-rs",
+ "libc",
+ "ratatui",
+]
 
 [[package]]
 name = "vsprintf"

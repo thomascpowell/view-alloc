@@ -1,5 +1,5 @@
-#ifndef RA_H
-#define RA_H
+#ifndef VIEW_ALLOC_H
+#define VIEW_ALLOC_H
 
 #include <linux/types.h>
 

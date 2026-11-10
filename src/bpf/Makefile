@@ -1,9 +1,9 @@
 CLANG ?= clang
 CFLAGS := $(shell cat compile_flags.txt)
 
-all: bin/ra.bpf.o
+all: bin/view_alloc.bpf.o
 
-bin/ra.bpf.o: ra.bpf.c ra.h
+bin/view_alloc.bpf.o: view_alloc.bpf.c view_alloc.h
 	@mkdir -p bin
 	$(CLANG) $(CFLAGS) -o $@ $<
 

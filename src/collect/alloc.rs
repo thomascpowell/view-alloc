@@ -6,7 +6,7 @@ use std::{cell::RefCell, fs, io, rc::Rc};
  * Allocation tracer using an eBPF.
  * */
 
-const BPF_OBJ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ra.bpf.o"));
+const BPF_OBJ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/view_alloc.bpf.o"));
 
 // program, libc function, retprobe
 const PROBES: [(&str, &str, bool); 7] = [
@@ -19,7 +19,7 @@ const PROBES: [(&str, &str, bool); 7] = [
     ("free_enter", "free", false),
 ];
 
-// mirrors struct raw_event from ra.h
+// mirrors struct raw_event from view_alloc.h
 #[repr(C)]
 struct RawEvent {
     ts: u64,

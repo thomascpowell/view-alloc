@@ -1,5 +1,5 @@
 {
-  description = "rankalloc";
+  description = "view_alloc";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =

@@ -80,7 +80,7 @@ pub struct Epoch {
 
 /**
  * Raw eBPF types
- * These come from the eBPF (see ../bpf/ra.h).
+ * These come from the eBPF (see ../bpf/view_alloc.h).
  * */
 
 #[derive(Debug)]
