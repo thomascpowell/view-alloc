@@ -17,7 +17,7 @@
 #show heading.where(level: 2): it => it + v(.6em)
 #set figure(numbering: none)
 
-== The Problem
+== Problem
 - Pages can be difficult to reason about from a programmer's perspective
 
 - Memory use and allocation order are important for performance
@@ -28,7 +28,7 @@
 - Attach to a running process by pid
 
 - Data collected
-  - Allocations: eBPF uprobes on (some) libc allocators
+  - Allocations: eBPF uprobes on libc allocators
   - Page activity: `maps`, `pagemap`, and `page_idle/bitmap`
 // maps: virtual address ranges
 // pagemap: present bit + pfn
@@ -39,7 +39,7 @@
   - Chronological list of all allocations
   - Open detail views on any page, allocation, or allocation site
 
-== Locality Demo
+== Demo
 #grid(
   columns: (1fr, 1fr),
   gutter: 1em,
@@ -78,6 +78,5 @@
   - Measured locality improvement in demo programs
 
 - What's left
-  - Improvements to real programs
   - Allocation explanations
   - Support for more allocators
