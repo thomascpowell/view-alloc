@@ -4,7 +4,6 @@
   font: "Inter Display",
 )
 
-// 30 seconds
 #show: slides.with(
   title: "view_alloc",
   subtitle: "Visualizing page activity and allocations.",
@@ -35,7 +34,7 @@
 // pagemap: present bit + pfn
 // kernel page_idle bitmap: per-pfn idle bit
 
-- View
+- TUI
   - Page heatmap over time
   - Chronological list of all allocations
   - Open detail views on any page, allocation, or allocation site
@@ -79,6 +78,6 @@
   - Measured locality improvement in demo programs
 
 - What's left
-  - Allocation explanations
   - Improvements to real programs
+  - Allocation explanations
   - Support for more allocators
