@@ -1,16 +1,16 @@
 # view_alloc
 
-### Building
+A tool for visualizing page activity.
+
+See [docs/deps.md](docs/deps.md) for dependencies.
+
 ```sh
 # build
 cargo build
 
 # or run a dev build
 cargo run -- <args>
-```
 
-### Usage
-```sh
 # usage information
 view_alloc --help
 
@@ -18,7 +18,3 @@ view_alloc --help
 view_alloc --pid=<pid>
 
 ```
-
-### Dependencies
-- Install the dependencies found ![here](https://github.com/thomascpowell/view_alloc/blob/main/flake.nix#L18)
-- Nix users can run `nix develop`
