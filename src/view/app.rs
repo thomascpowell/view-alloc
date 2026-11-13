@@ -12,7 +12,10 @@ use super::{
     heatmap::{Heat, Scale},
     util,
 };
-use crate::model::types::{AllocationId, EpochId, PageId, Profile};
+use crate::model::{
+    symbolize::Symbolizer,
+    types::{AllocationId, EpochId, PageId, Profile},
+};
 
 /**
  * Viewer state and input handling.
@@ -134,6 +137,7 @@ fn vertical(s: &mut Scroll, m: Motion, len: usize) {
 
 pub struct App<'a> {
     pub profile: &'a Profile,
+    pub sym: Symbolizer,
     // sampled pages in address order (heatmap rows)
     pub pages: Vec<PageId>,
     pub tab: Tab,
@@ -158,6 +162,7 @@ impl<'a> App<'a> {
         pages.sort_unstable();
         App {
             profile,
+            sym: Symbolizer::new(&profile.maps),
             pages,
             tab: Tab::Heatmap,
             heat: Heat::default(),

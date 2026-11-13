@@ -14,7 +14,10 @@ use super::{
     heatmap::{Tally, strip},
     util,
 };
-use crate::model::types::{AllocationId, EpochId, PAGE_SIZE, PageId, Profile};
+use crate::model::{
+    symbolize::Symbolizer,
+    types::{AllocationId, EpochId, PAGE_SIZE, PageId, Profile},
+};
 
 /**
  * Detail views.
@@ -89,8 +92,8 @@ pub fn build(app: &App, d: &Detail, width: usize) -> Vec<DLine> {
             cell(profile, &app.pages[rows.clone()], epochs.clone(), width)
         }
         Target::Page(id) => page(profile, *id, d.context.clone(), width),
-        Target::Alloc(id) => alloc(profile, *id, width),
-        Target::Site(caller) => site(profile, *caller),
+        Target::Alloc(id) => alloc(profile, &app.sym, *id, width),
+        Target::Site(caller) => site(profile, &app.sym, *caller),
     }
 }
 
@@ -105,7 +108,7 @@ pub fn title(app: &App, target: &Target) -> String {
         ),
         Target::Page(id) => format!("page {}", util::addr(id * PAGE_SIZE)),
         Target::Alloc(id) => format!("allocation #{id}"),
-        Target::Site(caller) => format!("site {}", util::addr(*caller)),
+        Target::Site(caller) => format!("site {}", site_name(&app.sym, *caller)),
     }
 }
 
@@ -242,7 +245,7 @@ fn page(
     out
 }
 
-fn alloc(profile: &Profile, id: AllocationId, width: usize) -> Vec<DLine> {
+fn alloc(profile: &Profile, sym: &Symbolizer, id: AllocationId, width: usize) -> Vec<DLine> {
     let a = &profile.allocations[id];
     let at = |t| match util::epoch_at(profile, t) {
         Some(e) => format!("{}  (epoch {e})", util::time(profile, t)),
@@ -259,7 +262,7 @@ fn alloc(profile: &Profile, id: AllocationId, width: usize) -> Vec<DLine> {
             format!("{}  ({} B)", util::size(a.bound - a.base), a.bound - a.base),
         ),
         link(
-            field("caller", format!("{}  → call site", util::addr(a.caller))),
+            field("caller", format!("{}  → call site", site_name(sym, a.caller))),
             Target::Site(a.caller),
         ),
         field("allocated", at(a.t_allocated)),
@@ -301,7 +304,14 @@ fn alloc(profile: &Profile, id: AllocationId, width: usize) -> Vec<DLine> {
     out
 }
 
-fn site(profile: &Profile, caller: usize) -> Vec<DLine> {
+fn site_name(sym: &Symbolizer, caller: usize) -> String {
+    match sym.lookup(caller) {
+        Some(loc) => format!("{} {loc}", util::addr(caller)),
+        None => util::addr(caller),
+    }
+}
+
+fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
     let ids: Vec<AllocationId> = (0..profile.allocations.len())
         .filter(|&id| profile.allocations[id].caller == caller)
         .collect();
@@ -314,7 +324,7 @@ fn site(profile: &Profile, caller: usize) -> Vec<DLine> {
         .sum();
 
     let mut out = vec![
-        heading(format!("call site {}", util::addr(caller))),
+        heading(format!("call site {}", site_name(sym, caller))),
         field("allocations", ids.len().to_string()),
         field("live at end", live.to_string()),
         field("reallocs", reallocs.to_string()),

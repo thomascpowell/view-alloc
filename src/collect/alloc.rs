@@ -52,7 +52,8 @@ impl From<RawEvent> for Event {
 pub struct Tracer {
     rb: RingBuffer<'static>,
     pending: Rc<RefCell<Vec<Event>>>,
-    // from libbpf_rs, used for modeling ownership
+    // from libbpf_rs, used for ownership
+    // docs: The underlying program will be detached when this object is dropped if nothing else is holding a reference count
     _links: Vec<Link>,
     _obj: Object,
 }
