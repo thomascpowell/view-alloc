@@ -2,6 +2,7 @@ mod allocs;
 mod app;
 mod detail;
 mod heatmap;
+mod sites;
 mod util;
 
 use std::{io::stdout, panic};
@@ -76,9 +77,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     let selected = match app.tab {
         Tab::Heatmap => 0,
         Tab::Allocs => 1,
+        Tab::Sites => 2,
     };
     f.render_widget(
-        Tabs::new(["heatmap [1]", "allocations [2]"])
+        Tabs::new(["heatmap [1]", "allocations [2]", "call sites [3]"])
             .select(selected)
             .highlight_style(Style::new().bold()),
         tabs,
@@ -91,6 +93,7 @@ fn draw(f: &mut Frame, app: &mut App) {
         match app.tab {
             Tab::Heatmap => heatmap::draw(f, body, app),
             Tab::Allocs => allocs::draw(f, body, app),
+            Tab::Sites => sites::draw(f, body, app),
         }
     }
 

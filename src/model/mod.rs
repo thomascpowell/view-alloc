@@ -1,3 +1,3 @@
 pub mod builder;
-pub mod types;
 pub mod symbolize;
+pub mod types;

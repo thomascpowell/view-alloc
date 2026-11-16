@@ -10,6 +10,7 @@ use ratatui::{
 use super::{
     detail::{self, DLine},
     heatmap::{Heat, Scale},
+    sites::{self, Site},
     util,
 };
 use crate::model::{
@@ -25,6 +26,7 @@ use crate::model::{
 pub enum Tab {
     Heatmap,
     Allocs,
+    Sites,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +145,8 @@ pub struct App<'a> {
     pub tab: Tab,
     pub heat: Heat,
     pub allocs: Scroll,
+    pub site_list: Vec<Site>,
+    pub sites: Scroll,
     // detail views over the current tab, top is shown
     pub stack: Vec<Detail>,
     forward: Vec<Detail>,
@@ -153,6 +157,7 @@ pub struct App<'a> {
     // areas at the last draw, for sizing and mouse hits
     pub body: Rect,
     pub allocs_area: Rect,
+    pub sites_area: Rect,
     pub detail_area: Rect,
 }
 
@@ -167,6 +172,8 @@ impl<'a> App<'a> {
             tab: Tab::Heatmap,
             heat: Heat::default(),
             allocs: Scroll::default(),
+            site_list: sites::collect(profile),
+            sites: Scroll::default(),
             stack: Vec::new(),
             forward: Vec::new(),
             help: false,
@@ -174,6 +181,7 @@ impl<'a> App<'a> {
             pending: None,
             body: Rect::default(),
             allocs_area: Rect::default(),
+            sites_area: Rect::default(),
             detail_area: Rect::default(),
         }
     }
@@ -209,7 +217,6 @@ impl<'a> App<'a> {
         if let Some(first) = self.pending.take() {
             match (first, k.code) {
                 ('g', KeyCode::Char('g')) => self.motion(Motion::Top),
-                ('g', KeyCode::Char('t' | 'T')) => self.switch(self.other_tab()),
                 _ => {}
             }
             return;
@@ -227,6 +234,7 @@ impl<'a> App<'a> {
             KeyCode::Char('g') => self.pending = Some('g'),
             KeyCode::Char('1') => self.switch(Tab::Heatmap),
             KeyCode::Char('2') => self.switch(Tab::Allocs),
+            KeyCode::Char('3') => self.switch(Tab::Sites),
             KeyCode::Esc | KeyCode::Backspace => self.back(),
             KeyCode::Tab => self.forward(),
             KeyCode::Enter => self.open(),
@@ -301,14 +309,15 @@ impl<'a> App<'a> {
                     self.open();
                 }
             }
+            Tab::Sites if self.sites_area.contains(pos) => {
+                let n = self.site_list.len();
+                let i = self.sites.offset + (y - self.sites_area.y) as usize;
+                if i < n {
+                    self.sites.to(i, n);
+                    self.open();
+                }
+            }
             _ => {}
-        }
-    }
-
-    fn other_tab(&self) -> Tab {
-        match self.tab {
-            Tab::Heatmap => Tab::Allocs,
-            Tab::Allocs => Tab::Heatmap,
         }
     }
 
@@ -336,6 +345,7 @@ impl<'a> App<'a> {
         }
         match self.tab {
             Tab::Allocs => vertical(&mut self.allocs, m, self.profile.allocations.len()),
+            Tab::Sites => vertical(&mut self.sites, m, self.site_list.len()),
             Tab::Heatmap => {
                 let (nrows, ncols) = self.heat.dims(self.pages.len(), self.profile.epochs.len());
                 let cols = &mut self.heat.cols;
@@ -410,6 +420,12 @@ impl<'a> App<'a> {
                     }
                     (Target::Alloc(self.allocs.cursor), None)
                 }
+                Tab::Sites => {
+                    let Some(s) = self.site_list.get(self.sites.cursor) else {
+                        return;
+                    };
+                    (Target::Site(s.caller), None)
+                }
             }
         };
         self.push(target, context);
@@ -446,6 +462,7 @@ impl<'a> App<'a> {
         let tab = match self.tab {
             Tab::Heatmap => "heatmap",
             Tab::Allocs => "allocations",
+            Tab::Sites => "call sites",
         };
         std::iter::once(tab.to_string())
             .chain(self.stack.iter().map(|d| detail::title(self, &d.target)))

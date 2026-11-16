@@ -25,6 +25,7 @@ use crate::model::{
 
 const MAX_ROWS: usize = 5000;
 const PREFIX: usize = 18;
+const SOURCE_CONTEXT: usize = 3;
 
 pub struct DLine {
     pub line: Line<'static>,
@@ -262,7 +263,10 @@ fn alloc(profile: &Profile, sym: &Symbolizer, id: AllocationId, width: usize) ->
             format!("{}  ({} B)", util::size(a.bound - a.base), a.bound - a.base),
         ),
         link(
-            field("caller", format!("{}  → call site", site_name(sym, a.caller))),
+            field(
+                "caller",
+                format!("{}  → call site", site_name(sym, a.caller)),
+            ),
             Target::Site(a.caller),
         ),
         field("allocated", at(a.t_allocated)),
@@ -304,9 +308,37 @@ fn alloc(profile: &Profile, sym: &Symbolizer, id: AllocationId, width: usize) ->
     out
 }
 
+// get some of the source code, if available
+fn source(out: &mut Vec<DLine>, file: &str, line: u32) {
+    let Ok(src) = std::fs::read_to_string(file) else {
+        return;
+    };
+    let line = line as usize;
+    let first = line.saturating_sub(SOURCE_CONTEXT).max(1);
+    out.push(heading(format!("{file}:{line}")));
+    for (n, s) in src.lines().enumerate().map(|(i, s)| (i + 1, s)) {
+        if n < first {
+            continue;
+        }
+        if n > line + SOURCE_CONTEXT {
+            break;
+        }
+        let d = text(format!("{} {n:>5}  {s}", if n == line { '>' } else { ' ' }));
+        out.push(if n == line {
+            DLine {
+                line: d.line.bold(),
+                ..d
+            }
+        } else {
+            d
+        });
+    }
+    out.push(blank());
+}
+
 fn site_name(sym: &Symbolizer, caller: usize) -> String {
     match sym.lookup(caller) {
-        Some(loc) => format!("{} {loc}", util::addr(caller)),
+        Some(loc) => format!("{} {}", util::addr(caller), loc.label),
         None => util::addr(caller),
     }
 }
@@ -334,6 +366,9 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
         blank(),
         heading(format!("allocations ({})", ids.len())),
     ];
+    if let Some((file, line)) = sym.lookup(caller).and_then(|l| l.src.clone()) {
+        source(&mut out, &file, line);
+    }
     for &id in ids.iter().take(MAX_ROWS) {
         out.push(alloc_link(profile, id, false));
     }

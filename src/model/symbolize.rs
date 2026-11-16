@@ -1,6 +1,6 @@
 use addr2line::Loader;
 use object::{Object, ObjectSegment};
-use std::{cell::RefCell, collections::HashMap, fs, path::Path};
+use std::{cell::RefCell, collections::HashMap, fs, path::Path, rc::Rc};
 
 /**
  * Symbolizer
@@ -14,13 +14,18 @@ struct Mapping {
     path: String,
 }
 
+pub struct Loc {
+    pub label: String,
+    pub src: Option<(String, u32)>,
+}
+
 #[derive(Default)]
 pub struct Symbolizer {
     mappings: Vec<Mapping>,
     // full path -> (loader, file)
     loaders: RefCell<HashMap<String, Option<(Loader, Vec<u8>)>>>,
-    // caller -> display string cache
-    cache: RefCell<HashMap<usize, Option<String>>>,
+    // caller -> resolved location cache
+    cache: RefCell<HashMap<usize, Option<Rc<Loc>>>>,
 }
 
 impl Symbolizer {
@@ -31,16 +36,16 @@ impl Symbolizer {
         }
     }
 
-    pub fn lookup(&self, caller: usize) -> Option<String> {
+    pub fn lookup(&self, caller: usize) -> Option<Rc<Loc>> {
         if let Some(hit) = self.cache.borrow().get(&caller) {
             return hit.clone();
         }
-        let loc = self.resolve(caller);
+        let loc = self.resolve(caller).map(Rc::new);
         self.cache.borrow_mut().insert(caller, loc.clone());
         loc
     }
 
-    fn resolve(&self, caller: usize) -> Option<String> {
+    fn resolve(&self, caller: usize) -> Option<Loc> {
         let pc = caller.checked_sub(1)?;
         let m = self
             .mappings
@@ -56,14 +61,20 @@ impl Symbolizer {
         let func = loader
             .find_symbol(vaddr)
             .map(|s| addr2line::demangle_auto(s.into(), None).into_owned());
-        let loc = loader.find_location(vaddr).ok().flatten().and_then(|l| {
-            let file = Path::new(l.file?).file_name()?.to_string_lossy();
-            Some(format!("{file}:{}", l.line?))
+        let src = loader
+            .find_location(vaddr)
+            .ok()
+            .flatten()
+            .and_then(|l| Some((l.file?.to_string(), l.line?)));
+        let loc = src.as_ref().and_then(|(file, line)| {
+            let name = Path::new(file).file_name()?.to_string_lossy();
+            Some(format!("{name}:{line}"))
         });
-        match (loc, func) {
-            (Some(loc), Some(func)) => Some(format!("{loc} ({func})")),
-            (loc, func) => loc.or(func),
-        }
+        let label = match (loc, func) {
+            (Some(loc), Some(func)) => format!("{loc} ({func})"),
+            (loc, func) => loc.or(func)?,
+        };
+        Some(Loc { label, src })
     }
 }
 
