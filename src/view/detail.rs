@@ -65,10 +65,10 @@ fn more(out: &mut Vec<DLine>, total: usize) {
     }
 }
 
-fn alloc_link(profile: &Profile, id: AllocationId, mark: bool) -> DLine {
+fn alloc_link(profile: &Profile, sym: &Symbolizer, id: AllocationId, mark: bool) -> DLine {
     let mark = if mark { '*' } else { ' ' };
     link(
-        text(format!("{mark} {}", allocs::row(profile, id))),
+        text(format!("{mark} {}", allocs::row(profile, sym, id))),
         Target::Alloc(id),
     )
 }
@@ -89,10 +89,14 @@ fn page_link(profile: &Profile, id: PageId, epochs: Range<EpochId>, width: usize
 pub fn build(app: &App, d: &Detail, width: usize) -> Vec<DLine> {
     let profile = app.profile;
     match &d.target {
-        Target::Cell { rows, epochs } => {
-            cell(profile, &app.pages[rows.clone()], epochs.clone(), width)
-        }
-        Target::Page(id) => page(profile, *id, d.context.clone(), width),
+        Target::Cell { rows, epochs } => cell(
+            profile,
+            &app.sym,
+            &app.pages[rows.clone()],
+            epochs.clone(),
+            width,
+        ),
+        Target::Page(id) => page(profile, &app.sym, *id, d.context.clone(), width),
         Target::Alloc(id) => alloc(profile, &app.sym, *id, width),
         Target::Site(caller) => site(profile, &app.sym, *caller),
     }
@@ -109,11 +113,17 @@ pub fn title(app: &App, target: &Target) -> String {
         ),
         Target::Page(id) => format!("page {}", util::addr(id * PAGE_SIZE)),
         Target::Alloc(id) => format!("allocation #{id}"),
-        Target::Site(caller) => format!("site {}", site_name(&app.sym, *caller)),
+        Target::Site(caller) => format!("site {}", util::site(&app.sym, *caller)),
     }
 }
 
-fn cell(profile: &Profile, pages: &[PageId], epochs: Range<EpochId>, width: usize) -> Vec<DLine> {
+fn cell(
+    profile: &Profile,
+    sym: &Symbolizer,
+    pages: &[PageId],
+    epochs: Range<EpochId>,
+    width: usize,
+) -> Vec<DLine> {
     let (t_start, t_end) = util::window(profile, &epochs);
     let tally = Tally::of(profile, pages, epochs.clone());
     let first = pages[0] * PAGE_SIZE;
@@ -170,7 +180,7 @@ fn cell(profile: &Profile, pages: &[PageId], epochs: Range<EpochId>, width: usiz
     out.push(blank());
     out.push(heading(format!("live allocations ({})", ids.len())));
     for &id in ids.iter().take(MAX_ROWS) {
-        out.push(alloc_link(profile, id, false));
+        out.push(alloc_link(profile, sym, id, false));
     }
     more(&mut out, ids.len());
     out
@@ -178,6 +188,7 @@ fn cell(profile: &Profile, pages: &[PageId], epochs: Range<EpochId>, width: usiz
 
 fn page(
     profile: &Profile,
+    sym: &Symbolizer,
     id: PageId,
     context: Option<Range<EpochId>>,
     width: usize,
@@ -240,7 +251,7 @@ fn page(
         let mark = window
             .as_ref()
             .is_some_and(|((t0, t1), _)| profile.allocations[a].live_between(*t0, *t1));
-        out.push(alloc_link(profile, a, mark));
+        out.push(alloc_link(profile, sym, a, mark));
     }
     more(&mut out, ids.len());
     out
@@ -265,7 +276,7 @@ fn alloc(profile: &Profile, sym: &Symbolizer, id: AllocationId, width: usize) ->
         link(
             field(
                 "caller",
-                format!("{}  → call site", site_name(sym, a.caller)),
+                format!("{}  → call site", util::site(sym, a.caller)),
             ),
             Target::Site(a.caller),
         ),
@@ -336,13 +347,6 @@ fn source(out: &mut Vec<DLine>, file: &str, line: u32) {
     out.push(blank());
 }
 
-fn site_name(sym: &Symbolizer, caller: usize) -> String {
-    match sym.lookup(caller) {
-        Some(loc) => format!("{} {}", util::addr(caller), loc.label),
-        None => util::addr(caller),
-    }
-}
-
 fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
     let ids: Vec<AllocationId> = (0..profile.allocations.len())
         .filter(|&id| profile.allocations[id].caller == caller)
@@ -356,7 +360,7 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
         .sum();
 
     let mut out = vec![
-        heading(format!("call site {}", site_name(sym, caller))),
+        heading(format!("call site {}", util::site(sym, caller))),
         field("allocations", ids.len().to_string()),
         field("live at end", live.to_string()),
         field("reallocs", reallocs.to_string()),
@@ -370,7 +374,7 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
         source(&mut out, &file, line);
     }
     for &id in ids.iter().take(MAX_ROWS) {
-        out.push(alloc_link(profile, id, false));
+        out.push(alloc_link(profile, sym, id, false));
     }
     more(&mut out, ids.len());
     out

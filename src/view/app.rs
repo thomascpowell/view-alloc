@@ -215,9 +215,8 @@ impl<'a> App<'a> {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
 
         if let Some(first) = self.pending.take() {
-            match (first, k.code) {
-                ('g', KeyCode::Char('g')) => self.motion(Motion::Top),
-                _ => {}
+            if let ('g', KeyCode::Char('g')) = (first, k.code) {
+                self.motion(Motion::Top);
             }
             return;
         }

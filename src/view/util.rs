@@ -1,6 +1,9 @@
 use std::ops::Range;
 
-use crate::model::types::{Allocation, EpochId, PageStatus, Profile, Time};
+use crate::model::{
+    symbolize::Symbolizer,
+    types::{Allocation, EpochId, PageStatus, Profile, Time},
+};
 
 /**
  * Formatting and small queries shared by the views.
@@ -31,6 +34,14 @@ pub fn size(bytes: usize) -> String {
 
 pub fn addr(a: usize) -> String {
     format!("{a:#x}")
+}
+
+// caller address and its source location, if it resolves
+pub fn site(sym: &Symbolizer, caller: usize) -> String {
+    match sym.lookup(caller) {
+        Some(loc) => format!("{} {}", addr(caller), loc.label),
+        None => addr(caller),
+    }
 }
 
 // "a–b" for a non-empty epoch range

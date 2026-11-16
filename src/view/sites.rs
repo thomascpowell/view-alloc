@@ -45,16 +45,12 @@ fn header() -> String {
 }
 
 fn row(app: &App, s: &Site) -> String {
-    let name = app
-        .sym
-        .lookup(s.caller)
-        .map_or(String::new(), |l| format!(" {}", l.label));
     format!(
-        "{:>8} {:>11} {:>8}  {}{name}",
+        "{:>8} {:>11} {:>8}  {}",
         s.allocations,
         util::size(s.bytes),
         s.hot,
-        util::addr(s.caller),
+        util::site(&app.sym, s.caller),
     )
 }
 

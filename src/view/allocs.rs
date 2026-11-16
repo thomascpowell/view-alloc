@@ -7,7 +7,10 @@ use ratatui::{
 };
 
 use super::{app::App, util};
-use crate::model::types::{AllocationId, Profile};
+use crate::model::{
+    symbolize::Symbolizer,
+    types::{AllocationId, Profile},
+};
 
 /**
  * Chronological allocation list.
@@ -20,7 +23,7 @@ pub fn header() -> String {
     )
 }
 
-pub fn row(profile: &Profile, id: AllocationId) -> String {
+pub fn row(profile: &Profile, sym: &Symbolizer, id: AllocationId) -> String {
     let a = &profile.allocations[id];
     let freed = a.t_freed.map_or("live".into(), |t| util::time(profile, t));
     let realloc = a
@@ -31,7 +34,7 @@ pub fn row(profile: &Profile, id: AllocationId) -> String {
         util::time(profile, a.t_allocated),
         freed,
         util::size(a.bound - a.base),
-        util::addr(a.caller),
+        util::site(sym, a.caller),
     )
 }
 
@@ -56,7 +59,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
     for id in app.allocs.visible(n) {
-        let line = Line::raw(format!("  {}", row(app.profile, id)));
+        let line = Line::raw(format!("  {}", row(app.profile, &app.sym, id)));
         lines.push(if id == app.allocs.cursor {
             line.reversed()
         } else {
