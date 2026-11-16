@@ -2,7 +2,8 @@ use crate::{collect, model::types::Profile, view};
 use anyhow::{Context, Result, anyhow, bail};
 use std::{env, process::exit, time::Duration};
 
-const USAGE: &str = "usage: view_alloc [--epoch=<ms>] [--logging=<bool>] [--help] --pid=<pid>";
+const USAGE: &str =
+    "usage: view_alloc [--epoch=<ms>] [--logging=<bool>] [--help] [--skip-tui] --pid=<pid>";
 
 struct Args {
     epoch: u64,
