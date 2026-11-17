@@ -5,3 +5,5 @@
 [Paper](./paper), covering the full project (submitted on 12/01/26)
 
 [Deps](./deps.md), documenting dependencies
+
+[Structure](./structure.md), documenting project structure
