@@ -33,5 +33,5 @@ view_alloc --pid=<target_pid>
 ## Miscellaneous information 
 
 - All code and documentation in this repository is the work of Thomas Powell
-- Tested on a NixOS (vers. 26.05, kernel vers. 7.3.0) machine (bare metal) with an Intel processor (8 cores) and 32GB of memory
-- License: GPL-3.0
+- Tested on NixOS (vers. 26.05, kernel vers. 7.3.0) on bare metal (8c/8t Intel, 32GB of memory)
+- Licensed under the GPL-3.0
