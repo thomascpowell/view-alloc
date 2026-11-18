@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt::Display, ops::Sub, time::Duration};
+use std::{cell::OnceCell, collections::HashMap, fmt::Display, ops::Sub, time::Duration};
 
 /**
  * Profile
@@ -11,6 +11,7 @@ pub struct Profile {
     pub allocations: Vec<Allocation>,
     pub pages: HashMap<PageId, Page>,
     pub maps: String,
+    summary: OnceCell<String>,
 }
 
 impl Profile {
@@ -43,14 +44,15 @@ impl Profile {
 
 impl Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "\nsummary:\nepochs {} | average hot pages/epoch {:.1}  | allocations {} | pages {}",
-            self.epochs.len(),
-            self.hot_pages(),
-            self.allocations.len(),
-            self.pages.len(),
-        )
+        f.write_str(self.summary.get_or_init(|| {
+            format!(
+                "epochs {} | average hot pages/epoch {:.1} | allocations {} | pages {}",
+                self.epochs.len(),
+                self.hot_pages(),
+                self.allocations.len(),
+                self.pages.len(),
+            )
+        }))
     }
 }
 
