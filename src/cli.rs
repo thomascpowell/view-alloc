@@ -54,6 +54,7 @@ pub fn run() -> Result<()> {
     let profile: Profile = collect::run(args.pid, Duration::from_millis(args.epoch), args.logging)?;
 
     if args.skip_tui {
+        println!("{}", profile);
         Ok(())
     } else {
         view::show(&profile)

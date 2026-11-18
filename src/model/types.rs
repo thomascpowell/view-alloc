@@ -25,14 +25,29 @@ impl Profile {
             .filter(|&id| self.allocations[id].live_during(epoch))
             .collect()
     }
+
+    // returns "average hot pages per epoch"
+    fn hot_pages(&self) -> f64 {
+        if self.epochs.is_empty() {
+            return 0.0;
+        }
+        let hot: usize = self
+            .pages
+            .values()
+            .map(|p| p.statuses.iter().filter(|&&s| s == PageStatus::Hot).count())
+            .sum();
+
+        hot as f64 / self.epochs.len() as f64
+    }
 }
 
 impl Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "epochs {} | allocations {} | pages {}",
+            "\nsummary:\nepochs {} | average hot pages/epoch {:.1}  | allocations {} | pages {}",
             self.epochs.len(),
+            self.hot_pages(),
             self.allocations.len(),
             self.pages.len(),
         )
