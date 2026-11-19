@@ -14,7 +14,6 @@
 
 int main(void) {
   printf("pid %d\n", getpid());
-  sleep(10);
 
   mallopt(M_MMAP_THRESHOLD, 128 * 1024);
 
