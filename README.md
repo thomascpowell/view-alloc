@@ -12,7 +12,7 @@ Short version: use `nix develop` or install the [listed dependencies](https://gi
 
 ## Usage
 
-The profiler attaches to a process by its pid. Press enter to stop profiling and start the TUI.
+The profiler attaches to a process by its pid. Press enter at any time to interrupt the profiler and start the TUI.
 ```sh
 # Build
 cargo build
@@ -28,6 +28,11 @@ view_alloc --help
 ```sh
 # Basic usage
 view_alloc --pid=<target_pid>
+```
+
+```sh
+# With fixed profiling duration
+view_alloc --pid=<target_pid> --duration=<s>
 ```
 
 ## Miscellaneous information 

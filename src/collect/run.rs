@@ -4,13 +4,24 @@ use crate::model::{
     types::{EpochId, Event, Kind, PageId, PageStatus, Profile, Time},
 };
 use anyhow::{Context, Result};
-use std::{collections::HashMap, fs, io, path::Path, time::Duration};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /**
  * Data collection loop.
+ * Runs until the target exits, enter is pressed, or (optional) duration elapses.
  * */
 
-pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
+pub fn run(
+    pid: i32,
+    epoch_length: Duration,
+    duration: Option<Duration>,
+    logging: bool,
+) -> Result<Profile> {
     // ebpf allocation tracer
     let tracer = Tracer::attach(pid).with_context(|| format!("attaching tracer to pid {pid}"))?;
 
@@ -22,6 +33,10 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
     let proc_dir = format!("/proc/{pid}");
     let running = || Path::new(&proc_dir).exists();
 
+    // no duration means run until enter or exit
+    let deadline = duration.map(|d| Instant::now() + d);
+    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
+
     // memory map snapshot, kept for symbolization after the target exits
     let maps_path = format!("{proc_dir}/maps");
     let mut maps = fs::read_to_string(&maps_path).context("reading maps")?;
@@ -32,7 +47,7 @@ pub fn run(pid: i32, epoch_length: Duration, logging: bool) -> Result<Profile> {
     let mut epoch: EpochId = 0;
     let mut t_start = Time::now();
 
-    while running() && !wait_for_enter(epoch_length) {
+    while running() && !expired() && !wait_for_enter(epoch_length) {
         // get page statuses
         let statuses = match sampler.sample() {
             Ok(statuses) => statuses,
