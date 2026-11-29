@@ -12,7 +12,7 @@
 #  run with sudo
 
 set -euo pipefail
-view_alloc="$(dirname "$0")/../target/debug/view_alloc"
+view_alloc="$(dirname "$0")/../../target/debug/view_alloc"
 
 args=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
