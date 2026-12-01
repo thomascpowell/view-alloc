@@ -24,7 +24,7 @@ cargo run -- <args>
 ```
 ```sh
 # Usage information
-sudo view_alloc --help
+view_alloc --help
 ```
 ```sh
 # Basic usage
