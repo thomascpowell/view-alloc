@@ -28,7 +28,7 @@ impl Profile {
     }
 
     // returns "average hot pages per epoch"
-    fn hot_pages(&self) -> f64 {
+    pub fn hot_pages(&self) -> f64 {
         if self.epochs.is_empty() {
             return 0.0;
         }

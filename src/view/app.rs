@@ -139,6 +139,7 @@ fn vertical(s: &mut Scroll, m: Motion, len: usize) {
 
 pub struct App<'a> {
     pub profile: &'a Profile,
+    pub summary: String,
     pub sym: Symbolizer,
     // sampled pages in address order (heatmap rows)
     pub pages: Vec<PageId>,
@@ -167,6 +168,11 @@ impl<'a> App<'a> {
         pages.sort_unstable();
         App {
             profile,
+            summary: format!(
+                "epochs {} | average hot pages/epoch {:.1} ",
+                profile.epochs.len(),
+                profile.hot_pages(),
+            ),
             sym: Symbolizer::new(&profile.maps),
             pages,
             tab: Tab::Heatmap,

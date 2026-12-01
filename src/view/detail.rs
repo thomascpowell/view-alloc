@@ -51,7 +51,7 @@ fn heading(s: impl Into<String>) -> DLine {
 }
 
 fn field(key: &str, value: impl Into<String>) -> DLine {
-    text(format!("  {key:<16}{}", value.into()))
+    text(format!("  {key:<18}{}", value.into()))
 }
 
 fn link(mut d: DLine, target: Target) -> DLine {
@@ -284,7 +284,7 @@ fn alloc(profile: &Profile, sym: &Symbolizer, id: AllocationId, width: usize) ->
         field("freed", a.t_freed.map_or("live at end".into(), at)),
         field("live epochs", util::epochs(&life)),
         field(
-            "hot page·epochs",
+            "hot page-epochs",
             util::hot_page_epochs(profile, a).to_string(),
         ),
     ];
@@ -366,13 +366,13 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
         field("reallocs", reallocs.to_string()),
         field("total size", util::size(bytes)),
         field("mean size", util::size(bytes / ids.len().max(1))),
-        field("hot page epochs", hot.to_string()),
+        field("hot page-epochs", hot.to_string()),
         blank(),
-        heading(format!("allocations ({})", ids.len())),
     ];
     if let Some((file, line)) = sym.lookup(caller).and_then(|l| l.src.clone()) {
         source(&mut out, &file, line);
     }
+    out.push(heading(format!("allocations ({})", ids.len())));
     for &id in ids.iter().take(MAX_ROWS) {
         out.push(alloc_link(profile, sym, id, false));
     }
@@ -381,10 +381,10 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let Some(top) = app.stack.last() else {
+    if app.stack.is_empty() {
         return;
-    };
-    let block = Block::bordered().title(format!(" {} ", title(app, &top.target)));
+    }
+    let block = Block::bordered();
     let inner = block.inner(area);
     f.render_widget(block, area);
     app.detail_area = inner;

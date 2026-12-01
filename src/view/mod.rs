@@ -68,10 +68,9 @@ fn draw(f: &mut Frame, app: &mut App) {
     .areas(f.area());
     app.body = body;
 
-    let summary = format!("{} ", app.profile);
     let [tabs, right] = Layout::horizontal([
         Constraint::Fill(1),
-        Constraint::Length(summary.len() as u16),
+        Constraint::Length(app.summary.len() as u16),
     ])
     .areas(top);
     let selected = match app.tab {
@@ -85,7 +84,7 @@ fn draw(f: &mut Frame, app: &mut App) {
             .highlight_style(Style::new().bold()),
         tabs,
     );
-    f.render_widget(Line::raw(summary).dark_gray(), right);
+    f.render_widget(Line::raw(app.summary.as_str()).dark_gray(), right);
 
     if !app.stack.is_empty() {
         detail::draw(f, body, app);
@@ -148,7 +147,7 @@ fn help(f: &mut Frame, area: Rect) {
         .collect();
     lines.push(Line::raw(""));
     lines.push(
-        Line::raw(" heatmap: × = not resident, · = cold, ░▒▓█ fraction of samples hot").dark_gray(),
+        Line::raw(" heatmap: × = not resident, · = cold, color indicates fraction of samples hot").dark_gray(),
     );
 
     let width = (lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 3).min(area.width);

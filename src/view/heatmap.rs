@@ -249,7 +249,7 @@ impl Heat {
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let block = Block::bordered().title(" pages × time ");
+    let block = Block::bordered().title(format!(" pages ({}) ", app.pages.len()));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
