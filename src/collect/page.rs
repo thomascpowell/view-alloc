@@ -41,6 +41,9 @@ impl Sampler {
 
     pub fn sample(&self) -> io::Result<HashMap<PageId, PageStatus>> {
         let mut statuses = HashMap::new();
+        let mut resident = Vec::new();
+        let mut word_masks: HashMap<u64, u64> = HashMap::new();
+
         for (start, end) in heap_ranges(self.pid)? {
             // 8 bytes (u64) per page
             let page_count = end - start;
@@ -50,47 +53,49 @@ impl Sampler {
             let mut entries = vec![0u8; total_bytes];
             self.pagemap.read_exact_at(&mut entries, start as u64 * 8)?;
 
-            // record statuses
             for (i, entry) in entries.chunks_exact(8).enumerate() {
                 let entry = u64::from_ne_bytes(entry.try_into().unwrap());
-                statuses.insert(start + i, self.status(entry)?);
+                let present_bit = entry >> 63;
+                if present_bit == 0 {
+                    statuses.insert(start + i, PageStatus::NotResident);
+                    continue;
+                }
+
+                let pfn = entry & ((1 << 55) - 1);
+                let offset = pfn / 64 * 8;
+                let mask = 1u64 << (pfn % 64);
+                *word_masks.entry(offset).or_default() |= mask;
+                resident.push((start + i, offset, mask));
             }
-        }
-
-        (&self.clear_refs).write_all(b"4")?;
-        Ok(statuses)
-    }
-
-    fn status(&self, entry: u64) -> io::Result<PageStatus> {
-        let present_bit = entry >> 63;
-        let pfn = entry & ((1 << 55) - 1);
-
-        if present_bit == 0 {
-            return Ok(PageStatus::NotResident);
         }
 
         // bitmap:
         //  read one word at a time
         //  1 bit per pfn
         //  1 = idle (since last marked)
+        let mut idle_words = HashMap::with_capacity(word_masks.len());
+        for (offset, mask) in word_masks {
+            let mut word = [0u8; 8];
+            self.bitmap.read_exact_at(&mut word, offset)?;
+            // mark all sampled pages in this word as idle
+            self.bitmap.write_all_at(&mask.to_ne_bytes(), offset)?;
+            idle_words.insert(offset, u64::from_ne_bytes(word));
+        }
 
-        let offset = pfn / 64 * 8;
-        let mut word = [0u8; 8];
-        self.bitmap.read_exact_at(&mut word, offset)?;
+        for (page_id, offset, mask) in resident {
+            let idle = idle_words[&offset] & mask != 0;
+            statuses.insert(
+                page_id,
+                if idle {
+                    PageStatus::Cold
+                } else {
+                    PageStatus::Hot
+                },
+            );
+        }
 
-        // mask to this page's bit
-        let mask = 1u64 << (pfn % 64);
-
-        // mark the bit as idle
-        self.bitmap.write_all_at(&mask.to_ne_bytes(), offset)?;
-
-        let idle = u64::from_ne_bytes(word) & mask != 0;
-
-        Ok(if idle {
-            PageStatus::Cold
-        } else {
-            PageStatus::Hot
-        })
+        (&self.clear_refs).write_all(b"4")?;
+        Ok(statuses)
     }
 }
 
