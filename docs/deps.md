@@ -4,4 +4,4 @@
 
 ## Installation notes
 - Development environment dependencies may also be installed using any other package manager
-- See the [flake](https://github.com/thomascpowell/view_alloc/blob/main/flake.nix#L18) for a full list of dependencies to install manually
+- See the [flake](https://github.com/thomascpowell/view_alloc/blob/main/flake.nix#L14) for a full list of dependencies to install manually

@@ -6,7 +6,7 @@ Features a page heatmap and navigation between pages, allocations, and call site
 
 ## Structure and dependencies
 
-Short version: use `nix develop` or install the [listed dependencies](https://github.com/thomascpowell/view_alloc/blob/main/flake.nix#L18) using your distribution's package manager.
+Short version: use `nix develop` or install the [listed dependencies](https://github.com/thomascpowell/view_alloc/blob/main/flake.nix#L14) using your distribution's package manager.
 - See [structure](docs/structure.md) for project structure
 - See [deps](docs/deps.md) for information on dependencies
 - See [the full docs directory](docs/README.md) for more information
