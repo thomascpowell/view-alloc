@@ -1,5 +1,5 @@
 use crate::{collect, model::types::Profile, view};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use std::{env, process::exit, time::Duration};
 
 const USAGE: &str = "usage: view_alloc [--epoch=<ms>] [--duration=<s>] [--logging=<bool>] [--help] [--skip-tui] --pid=<pid>";
@@ -19,15 +19,9 @@ fn parse_args() -> Result<Args> {
     let mut logging: bool = true;
     let mut skip_tui: bool = false;
 
-    let check_logging = |l: &str| match l {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => bail!("invalid --logging"),
-    };
-
     for arg in env::args().skip(1) {
         if arg == "--help" {
-            println!("{}", USAGE);
+            println!("{USAGE}");
             exit(0);
         }
         if arg == "--skip-tui" {
@@ -38,15 +32,23 @@ fn parse_args() -> Result<Args> {
             Some(("--epoch", ms)) => epoch = ms.parse().context("invalid --epoch")?,
             Some(("--duration", s)) => duration = Some(s.parse().context("invalid --duration")?),
             Some(("--pid", p)) => pid = Some(p.parse().context("invalid --pid")?),
-            Some(("--logging", l)) => logging = check_logging(l).context("invalid --logging")?,
+            Some(("--logging", l)) => logging = l.parse().context("invalid --logging")?,
             _ => bail!("unknown argument {arg}"),
         }
+    }
+
+    if epoch == 0 {
+        bail!("--epoch must be > 0");
+    }
+    let pid = pid.context("no --pid")?;
+    if pid <= 0 {
+        bail!("--pid must be > 0");
     }
 
     Ok(Args {
         epoch,
         duration,
-        pid: pid.context("no --pid")?,
+        pid,
         logging,
         skip_tui,
     })
