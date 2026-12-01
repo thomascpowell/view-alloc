@@ -1,7 +1,7 @@
-pub mod cli;
-pub mod collect;
-pub mod model;
-pub mod view;
+mod cli;
+mod collect;
+mod model;
+mod view;
 
 fn main() {
     if let Err(e) = cli::run() {

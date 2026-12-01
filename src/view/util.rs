@@ -84,8 +84,9 @@ pub fn hot_page_epochs(profile: &Profile, a: &Allocation) -> usize {
     (start..end)
         .filter_map(|id| profile.pages.get(&id))
         .map(|page| {
-            life.clone()
-                .filter(|&e| page.status(e) == PageStatus::Hot)
+            page.statuses_in(life.clone())
+                .iter()
+                .filter(|&&s| s == PageStatus::Hot)
                 .count()
         })
         .sum()

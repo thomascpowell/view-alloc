@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, Write},
     os::unix::fs::FileExt,
 };
@@ -18,7 +18,6 @@ use crate::model::types::{PAGE_SIZE, PageId, PageStatus};
  * */
 
 pub struct Sampler {
-    pid: i32,
     pagemap: File,
     bitmap: File,
     clear_refs: File,
@@ -27,7 +26,6 @@ pub struct Sampler {
 impl Sampler {
     pub fn attach(pid: i32) -> io::Result<Self> {
         Ok(Self {
-            pid,
             pagemap: File::open(format!("/proc/{pid}/pagemap"))?,
             bitmap: OpenOptions::new()
                 .read(true)
@@ -39,12 +37,12 @@ impl Sampler {
         })
     }
 
-    pub fn sample(&self) -> io::Result<HashMap<PageId, PageStatus>> {
+    pub fn sample(&self, maps: &str) -> io::Result<HashMap<PageId, PageStatus>> {
         let mut statuses = HashMap::new();
         let mut resident = Vec::new();
         let mut word_masks: HashMap<u64, u64> = HashMap::new();
 
-        for (start, end) in heap_ranges(self.pid)? {
+        for (start, end) in heap_ranges(maps) {
             // 8 bytes (u64) per page
             let page_count = end - start;
             let total_bytes = page_count * 8;
@@ -101,23 +99,23 @@ impl Sampler {
 
 // get vpn ranges for heap allocations + anon rw maps
 // range: [start, end)
-fn heap_ranges(pid: i32) -> io::Result<Vec<(PageId, PageId)>> {
-    let maps = fs::read_to_string(format!("/proc/{pid}/maps"))?;
-    Ok(maps
-        .lines()
-        .map(|l| l.split_whitespace().collect::<Vec<_>>())
-        .filter(|f| {
-            let path = f.get(5);
-            let is_writable = f[1].starts_with("rw");
+fn heap_ranges(maps: &str) -> Vec<(PageId, PageId)> {
+    maps.lines()
+        .filter_map(|l| {
+            let mut fields = l.split_whitespace();
+            let range = fields.next()?;
+            let perms = fields.next()?;
+            let path = fields.nth(3);
+            let is_writable = perms.starts_with("rw");
             let is_anon = path.is_none();
-            let is_heap = path == Some(&"[heap]");
-            is_writable && (is_anon || is_heap)
+            let is_heap = path == Some("[heap]");
+            if !(is_writable && (is_anon || is_heap)) {
+                return None;
+            }
+            let (start, end) = range.split_once('-')?;
+            Some((vpn_from_address(start), vpn_from_address(end)))
         })
-        .map(|f| {
-            let (start, end) = f[0].split_once('-').unwrap();
-            (vpn_from_address(start), vpn_from_address(end))
-        })
-        .collect())
+        .collect()
 }
 
 fn vpn_from_address(address: &str) -> usize {

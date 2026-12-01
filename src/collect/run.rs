@@ -22,44 +22,34 @@ pub fn run(
     duration: Option<Duration>,
     logging: bool,
 ) -> Result<Profile> {
-    // ebpf allocation tracer
-    let tracer = Tracer::attach(pid).with_context(|| format!("attaching tracer to pid {pid}"))?;
-
-    // idle page sampler
-    let sampler =
-        Sampler::attach(pid).with_context(|| format!("attaching sampler to pid {pid}"))?;
-    sampler.sample().context("initial sample")?;
-
+    let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
     let proc_dir = format!("/proc/{pid}");
     let running = || Path::new(&proc_dir).exists();
-
-    // no duration means run until enter or exit
-    let deadline = duration.map(|d| Instant::now() + d);
-    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
-
-    // memory map snapshot, kept for symbolization after the target exits
     let maps_path = format!("{proc_dir}/maps");
     let mut maps = fs::read_to_string(&maps_path).context("reading maps")?;
-
-    // profile builder
+    let sampler = Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
+    sampler.sample(&maps).context("initial sample")?;
+    let deadline = duration.map(|d| Instant::now() + d);
+    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
     let mut builder = Builder::default();
-
     let mut epoch: EpochId = 0;
     let mut t_start = Time::now();
 
     while running() && !expired() && !wait_for_enter(epoch_length) {
+        // refresh memory map snapshot
+        match fs::read_to_string(&maps_path) {
+            Ok(m) if !m.is_empty() => maps = m,
+            _ if !running() => break,
+            Ok(_) => {}
+            Err(e) => return Err(e).context(format!("reading maps epoch {epoch}")),
+        }
+
         // get page statuses
-        let statuses = match sampler.sample() {
+        let statuses = match sampler.sample(&maps) {
             Ok(statuses) => statuses,
             Err(_) if !running() => break, // case: exiting mid-sample
             Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
         };
-
-        // refresh snapshot
-        maps = fs::read_to_string(&maps_path)
-            .ok()
-            .filter(|m| !m.is_empty())
-            .unwrap_or(maps);
 
         // get pending events
         let events = tracer.consume().context("consuming events")?;

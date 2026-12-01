@@ -1,4 +1,4 @@
-use std::{cell::OnceCell, collections::HashMap, fmt::Display, ops::Sub, time::Duration};
+use std::{collections::HashMap, fmt::Display, ops::Range};
 
 /**
  * Profile
@@ -11,22 +11,9 @@ pub struct Profile {
     pub allocations: Vec<Allocation>,
     pub pages: HashMap<PageId, Page>,
     pub maps: String,
-    summary: OnceCell<String>,
 }
 
 impl Profile {
-    pub fn allocations_at(&self, page_id: PageId, epoch_id: EpochId) -> Vec<AllocationId> {
-        let epoch = &self.epochs[epoch_id];
-        let Some(page) = self.pages.get(&page_id) else {
-            return Vec::new();
-        };
-        page.allocation_ids
-            .iter()
-            .copied()
-            .filter(|&id| self.allocations[id].live_during(epoch))
-            .collect()
-    }
-
     // returns "average hot pages per epoch"
     pub fn hot_pages(&self) -> f64 {
         if self.epochs.is_empty() {
@@ -44,15 +31,14 @@ impl Profile {
 
 impl Display for Profile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.summary.get_or_init(|| {
-            format!(
-                "epochs {} | average hot pages/epoch {:.1} | allocations {} | pages {}",
-                self.epochs.len(),
-                self.hot_pages(),
-                self.allocations.len(),
-                self.pages.len(),
-            )
-        }))
+        write!(
+            f,
+            "epochs {} | average hot pages/epoch {:.1} | allocations {} | pages {}",
+            self.epochs.len(),
+            self.hot_pages(),
+            self.allocations.len(),
+            self.pages.len(),
+        )
     }
 }
 
@@ -68,13 +54,6 @@ impl Time {
         };
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
         Time(ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64)
-    }
-}
-
-impl Sub for Time {
-    type Output = Duration;
-    fn sub(self, rhs: Self) -> Duration {
-        Duration::from_nanos(self.0 - rhs.0)
     }
 }
 
@@ -135,10 +114,6 @@ pub struct Allocation {
 }
 
 impl Allocation {
-    pub fn live_during(&self, epoch: &Epoch) -> bool {
-        self.live_between(epoch.t_start, epoch.t_end)
-    }
-
     // overlaps [t_start, t_end)
     pub fn live_between(&self, t_start: Time, t_end: Time) -> bool {
         self.t_allocated < t_end && self.t_freed.is_none_or(|t| t > t_start)
@@ -166,11 +141,13 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn status(&self, epoch: EpochId) -> PageStatus {
-        epoch
-            .checked_sub(self.first_epoch)
-            .and_then(|i| self.statuses.get(i).copied())
-            .unwrap_or(PageStatus::Unmapped)
+    pub fn statuses_in(&self, epochs: Range<EpochId>) -> &[PageStatus] {
+        let start = epochs.start.saturating_sub(self.first_epoch);
+        let end = epochs
+            .end
+            .saturating_sub(self.first_epoch)
+            .min(self.statuses.len());
+        self.statuses.get(start..end).unwrap_or(&[])
     }
 
     pub fn last_epoch(&self) -> EpochId {

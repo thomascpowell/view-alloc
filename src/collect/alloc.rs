@@ -105,9 +105,13 @@ impl Tracer {
 // find libc
 fn libc_path(pid: i32) -> io::Result<String> {
     let maps = fs::read_to_string(format!("/proc/{pid}/maps"))?;
-    let line = maps
+    let path = maps
         .lines()
-        .find(|l| l.contains("/libc.so"))
+        .find_map(|l| {
+            l.split_whitespace()
+                .nth(5)
+                .filter(|p| p.contains("/libc.so"))
+        })
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "couldn't find libc"))?;
-    Ok(line.split_whitespace().last().unwrap().into())
+    Ok(path.into())
 }

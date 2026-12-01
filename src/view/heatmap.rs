@@ -22,14 +22,14 @@ use crate::model::types::{EpochId, PAGE_SIZE, Page, PageId, PageStatus, Profile}
 const LABEL: u16 = 16;
 
 // mapped, but never resident
-const ABSENT: (char, Color) = ('×', Color::DarkGray);
+const ABSENT: (&str, Color) = ("×", Color::DarkGray);
 
-const RAMP: [(char, Color); 5] = [
-    ('·', Color::DarkGray),
-    ('░', Color::Blue),
-    ('▒', Color::Cyan),
-    ('▓', Color::Yellow),
-    ('█', Color::Red),
+const RAMP: [(&str, Color); 5] = [
+    ("·", Color::DarkGray),
+    ("░", Color::Blue),
+    ("▒", Color::Cyan),
+    ("▓", Color::Yellow),
+    ("█", Color::Red),
 ];
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
@@ -42,8 +42,11 @@ pub struct Tally {
 
 impl Tally {
     pub fn of(profile: &Profile, pages: &[PageId], epochs: Range<EpochId>) -> Self {
-        let pages: Vec<_> = pages.iter().map(|id| profile.pages.get(id)).collect();
-        Tally::of_pages(&pages, epochs)
+        let mut t = Tally::default();
+        for id in pages {
+            t.add(profile.pages.get(id), epochs.clone());
+        }
+        t
     }
 
     pub fn of_pages(pages: &[Option<&Page>], epochs: Range<EpochId>) -> Self {
@@ -55,14 +58,7 @@ impl Tally {
     }
 
     pub fn add(&mut self, page: Option<&Page>, epochs: Range<EpochId>) {
-        let sampled = page.map_or(<&[PageStatus]>::default(), |p| {
-            let start = epochs.start.max(p.first_epoch) - p.first_epoch;
-            let end = epochs
-                .end
-                .saturating_sub(p.first_epoch)
-                .min(p.statuses.len());
-            p.statuses.get(start..end).unwrap_or(&[])
-        });
+        let sampled = page.map_or(&[][..], |p| p.statuses_in(epochs.clone()));
         for status in sampled {
             match status {
                 PageStatus::Hot => self.hot += 1,
@@ -79,12 +75,12 @@ impl Tally {
     }
 
     pub fn span(&self) -> Span<'static> {
-        let (c, color) = match self.mapped() {
-            0 => (' ', Color::Reset),
+        let (glyph, color) = match self.mapped() {
+            0 => (" ", Color::Reset),
             _ if self.hot + self.cold == 0 => ABSENT,
             mapped => RAMP[(self.hot * (RAMP.len() - 1)).div_ceil(mapped)],
         };
-        Span::styled(c.to_string(), Style::new().fg(color))
+        Span::styled(glyph, Style::new().fg(color))
     }
 
     pub fn summary(&self) -> String {

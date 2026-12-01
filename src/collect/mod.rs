@@ -1,5 +1,5 @@
-pub mod alloc;
-pub mod page;
-pub mod run;
+mod alloc;
+mod page;
+mod run;
 
 pub use run::run;
