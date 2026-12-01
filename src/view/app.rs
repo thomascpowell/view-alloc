@@ -147,6 +147,7 @@ pub struct App<'a> {
     pub heat: Heat,
     pub allocs: Scroll,
     pub site_list: Vec<Site>,
+    pub site_sort: sites::Sort,
     pub sites: Scroll,
     // detail views over the current tab, top is shown
     pub stack: Vec<Detail>,
@@ -179,6 +180,7 @@ impl<'a> App<'a> {
             heat: Heat::default(),
             allocs: Scroll::default(),
             site_list: sites::collect(profile),
+            site_sort: sites::Sort::default(),
             sites: Scroll::default(),
             stack: Vec::new(),
             forward: Vec::new(),
@@ -257,6 +259,7 @@ impl<'a> App<'a> {
             KeyCode::Char('>') => self.zoom_pages(Zoom::In),
             KeyCode::Char('<') => self.zoom_pages(Zoom::Out),
             KeyCode::Char('=') => self.fit(),
+            KeyCode::Char('s') => self.cycle_site_sort(),
             _ => {}
         }
     }
@@ -392,6 +395,15 @@ impl<'a> App<'a> {
                 self.profile.epochs.len(),
             );
         }
+    }
+
+    fn cycle_site_sort(&mut self) {
+        if self.tab != Tab::Sites || !self.stack.is_empty() {
+            return;
+        }
+        self.site_sort = self.site_sort.next();
+        sites::sort(&mut self.site_list, self.site_sort);
+        self.sites.to(0, self.site_list.len());
     }
 
     fn open(&mut self) {

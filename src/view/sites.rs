@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
 use ratatui::{
     Frame,
@@ -15,11 +15,48 @@ use crate::model::types::Profile;
  * Call sites list.
  * */
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Bytes,
+    Hot,
+    Allocs,
+}
+
+impl Sort {
+    pub fn next(self) -> Self {
+        match self {
+            Sort::Bytes => Sort::Hot,
+            Sort::Hot => Sort::Allocs,
+            Sort::Allocs => Sort::Bytes,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Sort::Bytes => "total",
+            Sort::Hot => "hot",
+            Sort::Allocs => "allocs",
+        }
+    }
+}
+
 pub struct Site {
     pub caller: usize,
     pub allocations: usize,
     pub bytes: usize,
     pub hot: usize,
+}
+
+pub fn sort(sites: &mut [Site], by: Sort) {
+    sites.sort_unstable_by_key(|s| {
+        let primary = match by {
+            Sort::Bytes => s.bytes,
+            Sort::Hot => s.hot,
+            Sort::Allocs => s.allocations,
+        };
+        (Reverse(primary), Reverse(s.bytes), s.caller)
+    });
 }
 
 pub fn collect(profile: &Profile) -> Vec<Site> {
@@ -36,7 +73,7 @@ pub fn collect(profile: &Profile) -> Vec<Site> {
         s.hot += util::hot_page_epochs(profile, a);
     }
     let mut sites: Vec<Site> = by_caller.into_values().collect();
-    sites.sort_unstable_by_key(|s| (std::cmp::Reverse(s.bytes), s.caller));
+    sort(&mut sites, Sort::default());
     sites
 }
 
@@ -56,7 +93,7 @@ fn row(app: &App, s: &Site) -> String {
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let n = app.site_list.len();
-    let block = Block::bordered().title(format!(" call sites ({n}) "));
+    let block = Block::bordered().title(format!(" call sites ({n}) · by {} ", app.site_sort.label()));
     let inner = block.inner(area);
     f.render_widget(block, area);
     if n == 0 || inner.height < 2 {
