@@ -24,16 +24,16 @@ cargo run -- <args>
 ```
 ```sh
 # Usage information
-view_alloc --help
+sudo view_alloc --help
 ```
 ```sh
 # Basic usage
-view_alloc --pid=<target_pid>
+sudo view_alloc --pid=<target_pid>
 ```
 
 ```sh
 # With fixed profiling duration
-view_alloc --pid=<target_pid> --duration=<s>
+sudo view_alloc --pid=<target_pid> --duration=<s>
 ```
 
 ## Miscellaneous information 
