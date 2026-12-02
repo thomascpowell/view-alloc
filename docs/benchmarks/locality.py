@@ -2,10 +2,11 @@
 
 # locality.py
 #  profiles demos/good_locality and demos/bad_locality with runner.sh
-#  runs many trials and compares hot pages/epoch across them
+#  writes per-trial average hot pages/epoch to data/locality.csv
 
+import csv
+import os
 import re
-import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ EPOCH = 50
 DIR = Path(__file__).resolve().parent
 RUNNER = DIR / "runner.sh"
 BIN = DIR / "../../demos/bin"
+OUT = DIR / "data/locality.csv"
 PROGRAMS = ("good_locality", "bad_locality")
 SUMMARY = re.compile(r"epochs (\d+) \| average hot pages/epoch ([\d.]+) \|")
 
@@ -41,6 +43,8 @@ def profile(name: str) -> float:
 
 
 def main() -> None:
+    if os.geteuid() != 0:
+        sys.exit("error: run with sudo")
     for name in PROGRAMS:
         if not (BIN / name).is_file():
             sys.exit(f"error: {BIN / name} not found")
@@ -54,25 +58,12 @@ def main() -> None:
             print(f"{lead}profiling {name} for {DURATION}s...", file=sys.stderr)
             hot[name].append(profile(name))
 
-    good, bad = hot["good_locality"], hot["bad_locality"]
-    diff = [b - g for g, b in zip(good, bad)]
-
-    print(f"\n{'trial':>5} {'good':>8} {'bad':>8} {'diff':>8}")
-    for i, (g, b, d) in enumerate(zip(good, bad, diff)):
-        print(f"{i + 1:>5} {g:8.1f} {b:8.1f} {d:8.1f}")
-
-    med = statistics.median
-    print(f"\nhot pages per epoch, median over {TRIALS} trials")
-    print(f"  good_locality  {med(good):7.1f}")
-    print(f"  bad_locality   {med(bad):7.1f}")
-    print(f"  bad - good     {med(diff):7.1f}")
-
-    ratio = med(bad) / med(good)
-    fewer = 100 * (1 - 1 / ratio)
-    print(
-        f"\ngood_locality touches {fewer:.1f}% fewer hot pages per epoch "
-        + f"(bad_locality: {ratio:.1f}x as many, ratio of medians)"
-    )
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with OUT.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["trial", "good", "bad"])
+        for i, (g, b) in enumerate(zip(hot["good_locality"], hot["bad_locality"]), 1):
+            w.writerow([i, f"{g:.1f}", f"{b:.1f}"])
 
 
 if __name__ == "__main__":

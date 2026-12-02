@@ -12,7 +12,7 @@
 #  run with sudo
 
 set -euo pipefail
-view_alloc="$(dirname "$0")/../../target/debug/view_alloc"
+view_alloc="$(dirname "$0")/../../target/release/view_alloc"
 
 args=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
@@ -25,17 +25,14 @@ done
 shift
 [[ ! -x "$view_alloc" ]] && echo "error: binary not found" >&2 && exit 1
 
-tmp="$(mktemp -d)"
-mkfifo "$tmp/stdin"
 "$@" >&2 &
 pid=$!
 
-trap 'kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-trap 'kill "$pid" 2>/dev/null || true' INT
+trap 'kill "$pid" 2>/dev/null || true' EXIT INT
 
 (
     trap '' INT
-    exec "$view_alloc" --pid="$pid" "${args[@]}" <>"$tmp/stdin"
+    exec "$view_alloc" --pid="$pid" "${args[@]}" </dev/null
 ) &
 profiler=$!
 

@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     fs, io,
     path::Path,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -69,16 +70,21 @@ pub fn run(
 }
 
 fn wait_for_enter(timeout: Duration) -> bool {
+    if unsafe { libc::isatty(libc::STDIN_FILENO) } == 0 {
+        thread::sleep(timeout);
+        return false;
+    }
     let mut fd = libc::pollfd {
         fd: libc::STDIN_FILENO,
         events: libc::POLLIN,
         revents: 0,
     };
-    let ready = unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) } > 0;
-    if ready {
-        let _ = io::stdin().read_line(&mut String::new());
+    if unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) } <= 0 {
+        return false;
     }
-    ready
+    io::stdin()
+        .read_line(&mut String::new())
+        .is_ok_and(|n| n > 0)
 }
 
 fn print_epoch(epoch: EpochId, events: &[Event], statuses: &HashMap<PageId, PageStatus>) {
