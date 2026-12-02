@@ -16,7 +16,7 @@ Short version: use `nix develop` or install the [listed dependencies](https://gi
 The profiler attaches to a process by its pid. Press enter at any time to interrupt the profiler and start the TUI.
 ```sh
 # Build
-cargo build
+cargo build --release
 ```
 ```sh
 # Build and run
@@ -30,10 +30,26 @@ view_alloc --help
 # Basic usage
 sudo view_alloc --pid=<target_pid>
 ```
-
 ```sh
 # With fixed profiling duration
 sudo view_alloc --pid=<target_pid> --duration=<s>
+```
+
+## Benchmark
+
+Benchmarks are written in Python. They require the release `view_alloc` binary to be built as described in the previous section.
+The benchmark data is included in the repo. Use the following command in `./docs` to re-run the benchmarks.
+```sh
+# Run benchmarks
+make benchmark
+```
+
+## Building the report
+
+The report, including all figures and tables, is written in Typst. Benchmark data must be present to compile the paper using Typst.
+```sh
+# Build paper (in ./docs)
+make paper
 ```
 
 ## Miscellaneous information 

@@ -20,6 +20,8 @@
             elfutils
             zlib
             linuxHeaders
+            typst
+            python3
           ];
 
           hardeningDisable = [ "all" ];

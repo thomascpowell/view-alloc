@@ -1,4 +1,4 @@
-.PHONY: paper bench clean
+.PHONY: paper benchmark clean
 
 paper: paper/paper.typ paper/plots.typ
 	typst compile --root . paper/paper.typ paper/paper.pdf
