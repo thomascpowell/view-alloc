@@ -36,19 +36,19 @@
       subticks: none,
       mirror: false,
     ),
-    grid: (stroke: 0.4pt + luma(230)),
+    grid: (stroke: 0.5pt + rgb("#eeeeee")),
     lq.bar(
       (0, 1),
       (med_a, med_b),
       width: 0.45,
-      fill: luma(232),
-      stroke: 0.6pt + black,
+      fill: rgb("#eeeeee"),
+      stroke: 0.5pt + black,
     ),
     lq.scatter(
       spread(0, a.len()) + spread(1, b.len()),
       a + b,
       size: 5pt,
-      color: luma(30),
+      color: black,
       stroke: none,
     ),
   )
