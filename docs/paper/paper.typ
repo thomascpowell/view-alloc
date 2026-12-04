@@ -38,9 +38,7 @@
     bottom: if y == 0 { 0.5pt },
   ),
 )
-// #show table: block.with(stroke: 0.5pt)
 
-// title and team members
 == Final Report: ViewAlloc
 \
 Author: Thomas Powell
@@ -48,21 +46,15 @@ Author: Thomas Powell
 #if commit != none [ \ Commit: #raw(commit)  ]
 
 \
-// problem and approach:
-// why the problem matters, how it is handled today, and what you built.
 === Problem and Approach
 #par[
   Profilers are used to identify memory-related issues including leaks, poor locality, and inefficient allocations, ultimately helping to resolve performance issues and security vulnerabilities. However, existing tools tend to keep allocation data and access data separate. DAMON can tell you how often a memory region is used, but not where or by whom it was allocated. Conversely, BCC Memleak can symbolize an allocation and tell you if it's freed, but it can't tell how active the memory region is. This is not an oversight by the developers: the data sources are very different, so it makes sense to have feature-rich, specialized tools for each. On the other hand, this means users need both tools and manual cross-referencing to answer basic questions such as "which call sites allocate memory that isn't used often?"
 ]
 
 #par[
-  The goal of ViewAlloc from the beginning was to create a text user interface (TUI) that combines allocation attribution and access behavior, allowing users to quickly understand how their program uses memory. ViewAlloc attaches to a running program by `pid`, profiles for either a fixed duration or until interrupted, then launches the TUI to display the results. Users can explore allocation times and symbolized locations, as well as a page heatmap showing activity over time. While it has limitations compared to larger, single-purpose open-source projects, for many common use-cases it is far easier to use.
+  The goal of ViewAlloc from the beginning was to create a text user interface (TUI) that combines allocation attribution and access behavior, allowing users to quickly understand how their program uses memory. ViewAlloc attaches to a running program by `pid`, profiles for either a fixed duration or until interrupted, then launches the TUI to display the results. Users can explore allocation times and symbolized locations, as well as a page heatmap showing activity over time. While it has limitations compared to larger, single-purpose open-source projects, for many common applications it is far easier to use.
 ]
 \
-// technical detail:
-// enough for someone else to reimplement it.
-// explain it in words and figures.
-// do not paste code, but short pseudocode is fine.
 === Implementation
 #par[
   ViewAlloc is an eBPF-based memory profiler for x86_64 Linux, primarily written in Rust, with the eBPF itself being written in C. Build dependencies are managed by Cargo, while development dependencies are managed using Nix. The program's entry point is a CLI argument parser that takes in a `pid` and starts the collection loop. The collection loop divides time into "epochs", which is the time in which all data is collected and processed. The collection loop runs until the target program exits, the user presses `enter`, or a custom duration elapses. When the collection loop exits, the TUI immediately starts, allowing the user to explore the data in full. Epoch duration, logging, and the collection duration can be configured using CLI arguments. Additionally, users can skip the TUI and have the program instead print a concise summary to `stdout`. The rest of this section will be dedicated to detailed explanations of the data sources, collection loop, and TUI in turn.
@@ -125,10 +117,6 @@ Author: Thomas Powell
 ) <tbl-views>
 
 #pagebreak()
-// evaluation results:
-// your setup, your baseline, and what the numbers show.
-// do not just restate the numbers a figure already shows.
-// explain why they turned out that way.
 === Evaluation and Results
 #par[
   Two benchmarks were used to determine if ViewAlloc behaves as expected. The first measures overhead: how much slower does a program run while it is being profiled? The second examines functionality: can ViewAlloc be used to measure and explain a difference between two C programs? Both benchmarks were run with a sample size of 10, alternating trials, and medians reported. The machine used runs NixOS (version 26.05, kernel version 7.3.0) on bare metal (8 core Intel processor, 32GB of memory).
@@ -156,7 +144,6 @@ Author: Thomas Powell
   ) <fig-locality>],
 )
 
-// what does not work or was not tested, and what you would do next.
 #pagebreak()
 === Limitations and Next Steps
 #par[
@@ -164,8 +151,6 @@ Author: Thomas Powell
 ]
 
 \
-// contribution table: one row per member.
-// ai use statement: which tools you used, and what for.
 === AI Use and Contribution Table
 #par[
   LLM-based workflows were used to assist with program design and development, but were never used as a substitute for my own understanding.
