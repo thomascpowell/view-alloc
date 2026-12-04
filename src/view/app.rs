@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{
+    allocs,
     detail::{self, DLine},
     heatmap::{Heat, Scale},
     sites::{self, Site},
@@ -147,11 +148,17 @@ pub struct Data<'a> {
     pub sym: Symbolizer,
     // sampled pages in address order (heatmap rows)
     pub pages: Vec<PageId>,
+    // allocations pre-sorted for each allocs::Sort order
+    alloc_lists: [Vec<AllocationId>; 3],
     // call sites pre-sorted for each sites::Sort order
     site_lists: [Vec<Site>; 3],
 }
 
 impl Data<'_> {
+    pub fn allocs(&self, sort: allocs::Sort) -> &[AllocationId] {
+        &self.alloc_lists[sort.index()]
+    }
+
     pub fn sites(&self, sort: sites::Sort) -> &[Site] {
         &self.site_lists[sort.index()]
     }
@@ -162,6 +169,7 @@ impl Data<'_> {
 pub struct Pane {
     pub tab: Tab,
     pub heat: Heat,
+    pub alloc_sort: allocs::Sort,
     pub allocs: Scroll,
     pub site_sort: sites::Sort,
     pub sites: Scroll,
@@ -217,7 +225,7 @@ impl Pane {
             return;
         }
         match self.tab {
-            Tab::Allocs => vertical(&mut self.allocs, m, data.profile.allocations.len()),
+            Tab::Allocs => vertical(&mut self.allocs, m, data.allocs(self.alloc_sort).len()),
             Tab::Sites => vertical(&mut self.sites, m, data.sites(self.site_sort).len()),
             Tab::Heatmap => {
                 let (nrows, ncols) = self.heat.dims(data.pages.len(), data.profile.epochs.len());
@@ -262,12 +270,21 @@ impl Pane {
         }
     }
 
-    fn cycle_site_sort(&mut self, data: &Data) {
-        if self.tab != Tab::Sites || !self.stack.is_empty() {
+    fn cycle_sort(&mut self, data: &Data) {
+        if !self.stack.is_empty() {
             return;
         }
-        self.site_sort = self.site_sort.next();
-        self.sites.to(0, data.sites(self.site_sort).len());
+        match self.tab {
+            Tab::Allocs => {
+                self.alloc_sort = self.alloc_sort.next();
+                self.allocs.to(0, data.allocs(self.alloc_sort).len());
+            }
+            Tab::Sites => {
+                self.site_sort = self.site_sort.next();
+                self.sites.to(0, data.sites(self.site_sort).len());
+            }
+            Tab::Heatmap => {}
+        }
     }
 
     // select whatever is under pos and open it
@@ -300,7 +317,7 @@ impl Pane {
                 }
             }
             Tab::Allocs if self.allocs_area.contains(pos) => {
-                let n = data.profile.allocations.len();
+                let n = data.allocs(self.alloc_sort).len();
                 let i = self.allocs.offset + (pos.y - self.allocs_area.y) as usize;
                 if i < n {
                     self.allocs.to(i, n);
@@ -345,10 +362,10 @@ impl Pane {
                     (Target::Cell { rows, epochs }, None)
                 }
                 Tab::Allocs => {
-                    if data.profile.allocations.is_empty() {
+                    let Some(&id) = data.allocs(self.alloc_sort).get(self.allocs.cursor) else {
                         return;
-                    }
-                    (Target::Alloc(self.allocs.cursor), None)
+                    };
+                    (Target::Alloc(id), None)
                 }
                 Tab::Sites => {
                     let Some(s) = data.sites(self.site_sort).get(self.sites.cursor) else {
@@ -420,6 +437,7 @@ impl<'a> App<'a> {
                 profile,
                 sym: Symbolizer::new(&profile.maps),
                 pages,
+                alloc_lists: allocs::collect(profile),
                 site_lists: sites::collect(profile),
             },
             summary: format!(
@@ -498,7 +516,7 @@ impl<'a> App<'a> {
             KeyCode::Char('>') => self.panes[self.focus].zoom_pages(&self.data, Zoom::In),
             KeyCode::Char('<') => self.panes[self.focus].zoom_pages(&self.data, Zoom::Out),
             KeyCode::Char('=') => self.panes[self.focus].fit(&self.data),
-            KeyCode::Char('s') => self.panes[self.focus].cycle_site_sort(&self.data),
+            KeyCode::Char('s') => self.panes[self.focus].cycle_sort(&self.data),
             _ => {}
         }
     }

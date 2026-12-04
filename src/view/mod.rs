@@ -143,7 +143,7 @@ const HELP: &[(&str, &str)] = &[
     ("+, -", "zoom time on heatmap"),
     (">, <", "zoom pages on heatmap"),
     ("=", "fit to screen on heatmap"),
-    ("s", "cycle sort on call sites"),
+    ("s", "cycle sort on allocations, call sites"),
     ("wheel", "scroll"),
     ("q", "quit"),
     ("?", "help"),
