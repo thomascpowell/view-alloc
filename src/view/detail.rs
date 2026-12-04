@@ -1,22 +1,22 @@
 use std::ops::Range;
 
 use ratatui::{
-    Frame,
     layout::Rect,
-    style::{Color, Style, Stylize},
+    style::Stylize,
     text::{Line, Span},
     widgets::Paragraph,
+    Frame,
 };
 
 use super::{
     allocs,
     app::{Data, Detail, Pane, Target},
-    heatmap::{Tally, strip},
+    heatmap::{strip, Tally},
     util,
 };
 use crate::model::{
     symbolize::Symbolizer,
-    types::{AllocationId, EpochId, PAGE_SIZE, PageId, Profile},
+    types::{AllocationId, EpochId, PageId, Profile, PAGE_SIZE},
 };
 
 /**
@@ -65,7 +65,7 @@ fn more(out: &mut Vec<DLine>, total: usize) {
     }
 }
 
-fn alloc_link(profile: &Profile, sym: &Symbolizer, id: AllocationId, mark: bool) -> DLine {
+fn alloc_link(profile: &Profile, sym: Option<&Symbolizer>, id: AllocationId, mark: bool) -> DLine {
     let mark = if mark { '*' } else { ' ' };
     link(
         text(format!("{mark} {}", allocs::row(profile, sym, id))),
@@ -180,7 +180,7 @@ fn cell(
     out.push(blank());
     out.push(heading(format!("live allocations ({})", ids.len())));
     for &id in ids.iter().take(MAX_ROWS) {
-        out.push(alloc_link(profile, sym, id, false));
+        out.push(alloc_link(profile, Some(sym), id, false));
     }
     more(&mut out, ids.len());
     out
@@ -251,7 +251,7 @@ fn page(
         let mark = window
             .as_ref()
             .is_some_and(|((t0, t1), _)| profile.allocations[a].live_between(*t0, *t1));
-        out.push(alloc_link(profile, sym, a, mark));
+        out.push(alloc_link(profile, Some(sym), a, mark));
     }
     more(&mut out, ids.len());
     out
@@ -374,7 +374,7 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
     }
     out.push(heading(format!("allocations ({})", ids.len())));
     for &id in ids.iter().take(MAX_ROWS) {
-        out.push(alloc_link(profile, sym, id, false));
+        out.push(alloc_link(profile, None, id, false));
     }
     more(&mut out, ids.len());
     out
@@ -396,15 +396,12 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
     let visible = scroll
         .visible(lines.len())
         .map(|i| {
-            let d = &lines[i];
-            let mut line = d.line.clone();
-            if d.link.is_some() {
-                line = line.patch_style(Style::new().fg(Color::Cyan));
-            }
+            let line = lines[i].line.clone();
             if i == scroll.cursor {
-                line = line.reversed();
+                line.reversed()
+            } else {
+                line
             }
-            line
         })
         .collect::<Vec<_>>();
     f.render_widget(Paragraph::new(visible), inner);

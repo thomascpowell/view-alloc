@@ -92,18 +92,18 @@ pub fn header() -> String {
     )
 }
 
-pub fn row(profile: &Profile, sym: &Symbolizer, id: AllocationId) -> String {
+pub fn row(profile: &Profile, sym: Option<&Symbolizer>, id: AllocationId) -> String {
     let a = &profile.allocations[id];
     let freed = a.t_freed.map_or("live".into(), |t| util::time(profile, t));
+    let caller = sym.map_or(String::new(), |s| format!("  {}", util::site(s, a.caller)));
     let realloc = a
         .realloc_of
         .map_or(String::new(), |r| format!("  realloc of #{r}"));
     format!(
-        "#{id:<9} {:>10} {:>10} {:>11}  {}{realloc}",
+        "#{id:<9} {:>10} {:>10} {:>11}{caller}{realloc}",
         util::time(profile, a.t_allocated),
         freed,
         util::size(a.bound - a.base),
-        util::site(sym, a.caller),
     )
 }
 
@@ -136,7 +136,7 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
 
     let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
     for i in pane.allocs.visible(n) {
-        let line = Line::raw(format!("  {}", row(data.profile, &data.sym, list[i])));
+        let line = Line::raw(format!("  {}", row(data.profile, Some(&data.sym), list[i])));
         lines.push(if i == pane.allocs.cursor {
             line.reversed()
         } else {

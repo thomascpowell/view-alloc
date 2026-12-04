@@ -4,7 +4,7 @@ An eBPF-based TUI memory profiler.
 
 Features a page heatmap and navigation between pages, allocations, and call sites, down to the source code.
 
-![Call sites tab](./docs/paper/figures/callsites.png)
+![Call sites tab](./docs/main_screenshot.png)
 
 ## Structure and dependencies
 - See [structure](docs/structure.md) for project structure
