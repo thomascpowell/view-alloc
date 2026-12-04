@@ -66,14 +66,13 @@ fn draw(f: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(f.area());
-    app.body = body;
 
     let [tabs, right] = Layout::horizontal([
         Constraint::Fill(1),
         Constraint::Length(app.summary.len() as u16),
     ])
     .areas(top);
-    let selected = match app.tab {
+    let selected = match app.pane().tab {
         Tab::Heatmap => 0,
         Tab::Allocs => 1,
         Tab::Sites => 2,
@@ -86,13 +85,20 @@ fn draw(f: &mut Frame, app: &mut App) {
     );
     f.render_widget(Line::raw(app.summary.as_str()).dark_gray(), right);
 
-    if !app.stack.is_empty() {
-        detail::draw(f, body, app);
-    } else {
-        match app.tab {
-            Tab::Heatmap => heatmap::draw(f, body, app),
-            Tab::Allocs => allocs::draw(f, body, app),
-            Tab::Sites => sites::draw(f, body, app),
+    let split = app.panes.len() > 1;
+    let areas = Layout::horizontal(vec![Constraint::Fill(1); app.panes.len()]).split(body);
+    let data = &app.data;
+    for (i, (pane, &area)) in app.panes.iter_mut().zip(areas.iter()).enumerate() {
+        pane.area = area;
+        let focused = i == app.focus;
+        if !pane.stack.is_empty() {
+            detail::draw(f, area, data, pane, focused, split);
+        } else {
+            match pane.tab {
+                Tab::Heatmap => heatmap::draw(f, area, data, pane, focused, split),
+                Tab::Allocs => allocs::draw(f, area, data, pane, focused, split),
+                Tab::Sites => sites::draw(f, area, data, pane, focused, split),
+            }
         }
     }
 
@@ -132,6 +138,8 @@ const HELP: &[(&str, &str)] = &[
     ("esc", "back"),
     ("tab", "forward"),
     ("number keys", "switch tab"),
+    ("v, x", "split pane, close pane"),
+    ("H, L", "focus left, right pane"),
     ("+, -", "zoom time on heatmap"),
     (">, <", "zoom pages on heatmap"),
     ("=", "fit to screen on heatmap"),
@@ -148,7 +156,8 @@ fn help(f: &mut Frame, area: Rect) {
         .collect();
     lines.push(Line::raw(""));
     lines.push(
-        Line::raw(" heatmap: × = not resident, · = cold, color indicates fraction of samples hot").dark_gray(),
+        Line::raw(" heatmap: × = not resident, · = cold, color indicates fraction of samples hot")
+            .dark_gray(),
     );
 
     let width = (lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 3).min(area.width);

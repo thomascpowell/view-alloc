@@ -1,14 +1,11 @@
 use std::{cmp::Reverse, collections::HashMap};
 
-use ratatui::{
-    Frame,
-    layout::Rect,
-    style::Stylize,
-    text::Line,
-    widgets::{Block, Paragraph},
-};
+use ratatui::{Frame, layout::Rect, style::Stylize, text::Line, widgets::Paragraph};
 
-use super::{app::App, util};
+use super::{
+    app::{Data, Pane},
+    util,
+};
 use crate::model::types::Profile;
 
 /**
@@ -24,6 +21,16 @@ pub enum Sort {
 }
 
 impl Sort {
+    pub const ALL: [Sort; 3] = [Sort::Bytes, Sort::Hot, Sort::Allocs];
+
+    pub fn index(self) -> usize {
+        match self {
+            Sort::Bytes => 0,
+            Sort::Hot => 1,
+            Sort::Allocs => 2,
+        }
+    }
+
     pub fn next(self) -> Self {
         match self {
             Sort::Bytes => Sort::Hot,
@@ -41,6 +48,7 @@ impl Sort {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Site {
     pub caller: usize,
     pub allocations: usize,
@@ -48,7 +56,7 @@ pub struct Site {
     pub hot: usize,
 }
 
-pub fn sort(sites: &mut [Site], by: Sort) {
+fn sort(sites: &mut [Site], by: Sort) {
     sites.sort_unstable_by_key(|s| {
         let primary = match by {
             Sort::Bytes => s.bytes,
@@ -59,7 +67,7 @@ pub fn sort(sites: &mut [Site], by: Sort) {
     });
 }
 
-pub fn collect(profile: &Profile) -> Vec<Site> {
+pub fn collect(profile: &Profile) -> [Vec<Site>; 3] {
     let mut by_caller: HashMap<usize, Site> = HashMap::new();
     for a in &profile.allocations {
         let s = by_caller.entry(a.caller).or_insert(Site {
@@ -72,32 +80,43 @@ pub fn collect(profile: &Profile) -> Vec<Site> {
         s.bytes += a.bound - a.base;
         s.hot += util::hot_page_epochs(profile, a);
     }
-    let mut sites: Vec<Site> = by_caller.into_values().collect();
-    sort(&mut sites, Sort::default());
-    sites
+    let base: Vec<Site> = by_caller.into_values().collect();
+    Sort::ALL.map(|by| {
+        let mut sites = base.clone();
+        sort(&mut sites, by);
+        sites
+    })
 }
 
 fn header() -> String {
     format!("{:>8} {:>11} {:>8}  site", "allocs", "total", "hot")
 }
 
-fn row(app: &App, s: &Site) -> String {
+fn row(data: &Data, s: &Site) -> String {
     format!(
         "{:>8} {:>11} {:>8}  {}",
         s.allocations,
         util::size(s.bytes),
         s.hot,
-        util::site(&app.sym, s.caller),
+        util::site(&data.sym, s.caller),
     )
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let n = app.site_list.len();
-    let block = Block::bordered().title(format!(" call sites ({n}) · by {} ", app.site_sort.label()));
+pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+    let list = data.sites(pane.site_sort);
+    let n = list.len();
+    let block = util::pane_block(
+        Some(format!(
+            " call sites ({n}) · by {} ",
+            pane.site_sort.label()
+        )),
+        focused,
+        split,
+    );
     let inner = block.inner(area);
     f.render_widget(block, area);
     if n == 0 || inner.height < 2 {
-        app.sites_area = Rect::default();
+        pane.sites_area = Rect::default();
         f.render_widget(Paragraph::new("no allocations"), inner);
         return;
     }
@@ -107,13 +126,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         height: inner.height - 1,
         ..inner
     };
-    app.sites_area = rows;
-    app.sites.fit(rows.height as usize, n);
+    pane.sites_area = rows;
+    pane.sites.fit(rows.height as usize, n);
 
     let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
-    for i in app.sites.visible(n) {
-        let line = Line::raw(format!("  {}", row(app, &app.site_list[i])));
-        lines.push(if i == app.sites.cursor {
+    for i in pane.sites.visible(n) {
+        let line = Line::raw(format!("  {}", row(data, &list[i])));
+        lines.push(if i == pane.sites.cursor {
             line.reversed()
         } else {
             line

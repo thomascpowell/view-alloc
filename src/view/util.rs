@@ -1,5 +1,11 @@
 use std::ops::Range;
 
+use ratatui::{
+    style::{Style, Stylize},
+    text::Line,
+    widgets::Block,
+};
+
 use crate::model::{
     symbolize::Symbolizer,
     types::{Allocation, EpochId, PageStatus, Profile, Time},
@@ -8,6 +14,22 @@ use crate::model::{
 /**
  * Formatting and small queries shared by the views.
  * */
+
+pub fn pane_block(title: Option<String>, focused: bool, split: bool) -> Block<'static> {
+    let mut block = Block::bordered();
+    if let Some(t) = title {
+        let line = match (split, focused) {
+            (true, true) => Line::raw(t).bold(),
+            (true, false) => Line::raw(t).dark_gray(),
+            (false, _) => Line::raw(t),
+        };
+        block = block.title(line);
+    }
+    if split && !focused {
+        block = block.border_style(Style::new().dark_gray());
+    }
+    block
+}
 
 // time relative to the start of the first epoch
 pub fn time(profile: &Profile, t: Time) -> String {

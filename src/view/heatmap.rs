@@ -5,11 +5,11 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{
-    app::{App, Scroll},
+    app::{Data, Pane, Scroll},
     util,
 };
 use crate::model::types::{EpochId, PAGE_SIZE, Page, PageId, PageStatus, Profile};
@@ -107,6 +107,7 @@ pub fn strip(
         .collect()
 }
 
+#[derive(Clone)]
 pub struct Heat {
     pub rows: Scroll,
     pub cols: Scroll,
@@ -244,14 +245,18 @@ impl Heat {
     }
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let block = Block::bordered().title(format!(" pages ({}) ", app.pages.len()));
+pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+    let block = util::pane_block(
+        Some(format!(" pages ({}) ", data.pages.len())),
+        focused,
+        split,
+    );
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    let profile = app.profile;
-    let pages = &app.pages;
-    let heat = &mut app.heat;
+    let profile = data.profile;
+    let pages = &data.pages;
+    let heat = &mut pane.heat;
     let (n, m) = (pages.len(), profile.epochs.len());
     if n == 0 || m == 0 || inner.width <= LABEL || inner.height < 2 {
         heat.area = Rect::default();

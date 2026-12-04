@@ -5,12 +5,12 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style, Stylize},
     text::{Line, Span},
-    widgets::{Block, Paragraph},
+    widgets::Paragraph,
 };
 
 use super::{
     allocs,
-    app::{App, Detail, Target},
+    app::{Data, Detail, Pane, Target},
     heatmap::{Tally, strip},
     util,
 };
@@ -86,34 +86,34 @@ fn page_link(profile: &Profile, id: PageId, epochs: Range<EpochId>, width: usize
     )
 }
 
-pub fn build(app: &App, d: &Detail, width: usize) -> Vec<DLine> {
-    let profile = app.profile;
+pub fn build(data: &Data, d: &Detail, width: usize) -> Vec<DLine> {
+    let profile = data.profile;
     match &d.target {
         Target::Cell { rows, epochs } => cell(
             profile,
-            &app.sym,
-            &app.pages[rows.clone()],
+            &data.sym,
+            &data.pages[rows.clone()],
             epochs.clone(),
             width,
         ),
-        Target::Page(id) => page(profile, &app.sym, *id, d.context.clone(), width),
-        Target::Alloc(id) => alloc(profile, &app.sym, *id, width),
-        Target::Site(caller) => site(profile, &app.sym, *caller),
+        Target::Page(id) => page(profile, &data.sym, *id, d.context.clone(), width),
+        Target::Alloc(id) => alloc(profile, &data.sym, *id, width),
+        Target::Site(caller) => site(profile, &data.sym, *caller),
     }
 }
 
 // short name for the breadcrumb
-pub fn title(app: &App, target: &Target) -> String {
+pub fn title(data: &Data, target: &Target) -> String {
     match target {
         Target::Cell { rows, epochs } => format!(
             "cell {} (+{}) × epoch {}",
-            util::addr(app.pages[rows.start] * PAGE_SIZE),
+            util::addr(data.pages[rows.start] * PAGE_SIZE),
             rows.len(),
             util::epochs(epochs)
         ),
         Target::Page(id) => format!("page {}", util::addr(id * PAGE_SIZE)),
         Target::Alloc(id) => format!("allocation #{id}"),
-        Target::Site(caller) => format!("site {}", util::site(&app.sym, *caller)),
+        Target::Site(caller) => format!("site {}", util::site(&data.sym, *caller)),
     }
 }
 
@@ -380,17 +380,17 @@ fn site(profile: &Profile, sym: &Symbolizer, caller: usize) -> Vec<DLine> {
     out
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    if app.stack.is_empty() {
+pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+    if pane.stack.is_empty() {
         return;
     }
-    let block = Block::bordered();
+    let block = util::pane_block(None, focused, split);
     let inner = block.inner(area);
     f.render_widget(block, area);
-    app.detail_area = inner;
+    pane.detail_area = inner;
 
-    let lines = app.lines();
-    let scroll = &mut app.stack.last_mut().expect("checked above").scroll;
+    let lines = pane.lines(data);
+    let scroll = &mut pane.stack.last_mut().expect("checked above").scroll;
     scroll.fit(inner.height as usize, lines.len());
 
     let visible = scroll
