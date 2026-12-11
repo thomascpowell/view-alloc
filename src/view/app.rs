@@ -495,6 +495,13 @@ impl Pane {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Go,
+    ConfirmQuit,
+    ConfirmDetach,
+}
+
 pub struct App {
     collector: Collector,
     pub data: Data,
@@ -506,8 +513,8 @@ pub struct App {
     pub focus: usize,
     pub help: bool,
     pub quit: bool,
-    // first key of a two-key command (g)
-    pub pending: Option<char>,
+    // pending commands
+    pub pending: Option<Pending>,
 }
 
 impl App {
@@ -570,6 +577,11 @@ impl App {
 
     pub fn poll(&mut self) -> bool {
         let stop_reason = self.collector.stop_reason();
+        let cleared_detach =
+            stop_reason.is_some() && self.pending == Some(Pending::ConfirmDetach);
+        if cleared_detach {
+            self.pending = None;
+        }
         if matches!(stop_reason, Some(StopReason::Duration)) && !self.duration_refreshed {
             self.duration_refreshed = true;
             self.refresh();
@@ -579,7 +591,7 @@ impl App {
             .collector
             .collected_epochs()
             .saturating_sub(self.data.profile().epochs.len());
-        if pending != self.pending_epochs || stop_reason != self.stop_reason {
+        if cleared_detach || pending != self.pending_epochs || stop_reason != self.stop_reason {
             self.pending_epochs = pending;
             self.stop_reason = stop_reason;
             return true;
@@ -620,29 +632,49 @@ impl App {
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
 
-        if let Some(first) = self.pending.take() {
-            if let ('g', KeyCode::Char('g')) = (first, k.code) {
-                self.motion(Motion::Top);
+        if ctrl && k.code == KeyCode::Char('c') {
+            self.quit = true;
+            return;
+        }
+
+        if let Some(pending) = self.pending.take() {
+            match pending {
+                Pending::Go => {
+                    if !ctrl && k.code == KeyCode::Char('g') {
+                        self.motion(Motion::Top);
+                    }
+                }
+                Pending::ConfirmQuit => {
+                    if !ctrl && matches!(k.code, KeyCode::Char('y' | 'Y')) {
+                        self.quit = true;
+                    }
+                }
+                Pending::ConfirmDetach => {
+                    if !ctrl && matches!(k.code, KeyCode::Char('y' | 'Y')) {
+                        self.detach();
+                    }
+                }
             }
             return;
         }
 
         match k.code {
-            KeyCode::Char('c') if ctrl => self.quit = true,
             KeyCode::Char('d') if ctrl => self.motion(Motion::HalfDown),
             KeyCode::Char('u') if ctrl => self.motion(Motion::HalfUp),
             KeyCode::Char('f') if ctrl => self.motion(Motion::PageDown),
             KeyCode::Char('b') if ctrl => self.motion(Motion::PageUp),
             _ if ctrl => {}
-            KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('q') => self.pending = Some(Pending::ConfirmQuit),
             KeyCode::Char('r') => {
                 self.refresh();
             }
             KeyCode::Char('d') => {
-                self.detach();
+                if self.stop_reason.is_none() {
+                    self.pending = Some(Pending::ConfirmDetach);
+                }
             }
             KeyCode::Char('?') => self.help = true,
-            KeyCode::Char('g') => self.pending = Some('g'),
+            KeyCode::Char('g') => self.pending = Some(Pending::Go),
             KeyCode::Char('1') => self.pane_mut().switch(Tab::Heatmap),
             KeyCode::Char('2') => self.pane_mut().switch(Tab::Allocs),
             KeyCode::Char('3') => self.pane_mut().switch(Tab::Sites),

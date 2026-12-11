@@ -21,7 +21,7 @@ use ratatui::{
 };
 
 use crate::collect::{Collector, StopReason};
-use app::{App, Tab};
+use app::{App, Pending, Tab};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
@@ -143,13 +143,16 @@ fn draw(f: &mut Frame, app: &mut App) {
     }
 
     // breadcrumb and hints
-    let hint = match app.pending {
-        Some(c) => format!("{c}… "),
-        None if app.stop_reason.is_none() => "refresh: r · detach: d · help: ? ".into(),
-        None if app.pending_epochs > 0 => "refresh: r · help: ? ".into(),
-        None => "help: ? ".into(),
+    let hint_line = match app.pending {
+        Some(Pending::Go) => Line::raw("g… ").dark_gray(),
+        Some(Pending::ConfirmQuit) => Line::raw("quit? [y/N] ").yellow().bold(),
+        Some(Pending::ConfirmDetach) => Line::raw("detach collector? [y/N] ").yellow().bold(),
+        None if app.stop_reason.is_none() => {
+            Line::raw("refresh: r · detach: d · help: ? ").dark_gray()
+        }
+        None if app.pending_epochs > 0 => Line::raw("refresh: r · help: ? ").dark_gray(),
+        None => Line::raw("help: ? ").dark_gray(),
     };
-    let hint_line = Line::raw(hint).dark_gray();
 
     let [path, right] = Layout::horizontal([
         Constraint::Fill(1),
