@@ -1,18 +1,18 @@
 use std::ops::Range;
 
 use ratatui::{
-    Frame,
     layout::Rect,
     style::{Color, Style, Stylize},
     text::{Line, Span},
     widgets::Paragraph,
+    Frame,
 };
 
 use super::{
     app::{Data, Pane, Scroll},
     util,
 };
-use crate::model::types::{EpochId, PAGE_SIZE, Page, PageId, PageStatus, Profile};
+use crate::model::types::{EpochId, Page, PageId, PageStatus, Profile, PAGE_SIZE};
 
 /**
  * Pages x Time heatmap.
@@ -159,6 +159,10 @@ impl Scale {
 }
 
 impl Heat {
+    pub fn clear_cache(&mut self) {
+        self.cache = None;
+    }
+
     pub fn dims(&self, total_pages: usize, total_epochs: usize) -> (usize, usize) {
         (
             total_pages.div_ceil(self.ppr_eff),
@@ -245,7 +249,15 @@ impl Heat {
     }
 }
 
-pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+pub fn draw(
+    f: &mut Frame,
+    area: Rect,
+    data: &Data,
+    pane: &mut Pane,
+    focused: bool,
+    split: bool,
+    empty_prompt: Option<&str>,
+) {
     let block = util::pane_block(
         Some(format!(" pages ({}) ", data.pages.len())),
         focused,
@@ -254,13 +266,18 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    let profile = data.profile;
+    let profile = data.profile();
     let pages = &data.pages;
     let heat = &mut pane.heat;
     let (n, m) = (pages.len(), profile.epochs.len());
     if n == 0 || m == 0 || inner.width <= LABEL || inner.height < 2 {
         heat.area = Rect::default();
-        f.render_widget(Paragraph::new("no samples"), inner);
+        let msg = if n == 0 || m == 0 {
+            empty_prompt.unwrap_or("no samples")
+        } else {
+            "no samples"
+        };
+        f.render_widget(Paragraph::new(msg), inner);
         return;
     }
 

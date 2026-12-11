@@ -14,9 +14,13 @@ use super::{
     sites::{self, Site},
     util,
 };
-use crate::model::{
-    symbolize::Symbolizer,
-    types::{AllocationId, EpochId, PageId, Profile},
+use crate::{
+    collect::{Collector, EpochBatch, StopReason},
+    model::{
+        builder::Builder,
+        symbolize::Symbolizer,
+        types::{AllocationId, EpochId, Event, PageId, Profile},
+    },
 };
 
 /**
@@ -36,7 +40,7 @@ pub enum Tab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Cell {
-        rows: Range<usize>,
+        pages: Rc<[PageId]>,
         epochs: Range<EpochId>,
     },
     Page(PageId),
@@ -117,7 +121,6 @@ enum Zoom {
 }
 
 impl Zoom {
-    // items per cell after zooming from cur, at most max
     fn step(self, cur: usize, max: usize) -> Scale {
         match self {
             Zoom::In => Scale::Fixed((cur / 2).max(1)),
@@ -143,8 +146,8 @@ fn vertical(s: &mut Scroll, m: Motion, len: usize) {
 }
 
 // shared profile data and derived tables
-pub struct Data<'a> {
-    pub profile: &'a Profile,
+pub struct Data {
+    builder: Builder,
     pub sym: Symbolizer,
     // sampled pages in address order (heatmap rows)
     pub pages: Vec<PageId>,
@@ -154,13 +157,70 @@ pub struct Data<'a> {
     site_lists: [Vec<Site>; 3],
 }
 
-impl Data<'_> {
+impl Data {
+    pub fn new(initial_maps: String) -> Self {
+        let sym = Symbolizer::new(&initial_maps);
+        let builder = Builder::with_maps(initial_maps);
+        Data {
+            builder,
+            sym,
+            pages: Vec::new(),
+            alloc_lists: Default::default(),
+            site_lists: Default::default(),
+        }
+    }
+
+    pub fn profile(&self) -> &Profile {
+        self.builder.profile()
+    }
+
     pub fn allocs(&self, sort: allocs::Sort) -> &[AllocationId] {
         &self.alloc_lists[sort.index()]
     }
 
     pub fn sites(&self, sort: sites::Sort) -> &[Site] {
         &self.site_lists[sort.index()]
+    }
+
+    fn ingest(
+        &mut self,
+        batches: Vec<EpochBatch>,
+        final_tail: Option<(Vec<Event>, Option<String>)>,
+    ) -> bool {
+        if batches.is_empty() && final_tail.is_none() {
+            return false;
+        }
+        let mut maps_changed = false;
+        for batch in batches {
+            if let Some(maps) = batch.maps {
+                self.builder.set_maps(maps);
+                maps_changed = true;
+            }
+            self.builder
+                .epoch(batch.t_start, batch.t_end, batch.events, batch.statuses);
+        }
+        if let Some((events, maps)) = final_tail {
+            if let Some(maps) = maps {
+                self.builder.set_maps(maps);
+                maps_changed = true;
+            }
+            if !events.is_empty() {
+                self.builder.drain_events(events);
+            }
+        }
+        if maps_changed {
+            self.sym.update_maps(&self.builder.profile().maps);
+        }
+        self.rebuild();
+        true
+    }
+
+    fn rebuild(&mut self) {
+        let profile = self.builder.profile();
+        self.pages = profile.pages.keys().copied().collect();
+        self.pages.sort_unstable();
+        self.alloc_lists = allocs::collect(profile);
+        self.site_lists = sites::collect(profile);
     }
 }
 
@@ -184,6 +244,13 @@ pub struct Pane {
 }
 
 impl Pane {
+    pub fn invalidate(&mut self) {
+        self.heat.clear_cache();
+        for d in self.stack.iter_mut().chain(self.forward.iter_mut()) {
+            d.cache = None;
+        }
+    }
+
     // lines of the top detail view, built at most once per width
     pub fn lines(&mut self, data: &Data) -> Rc<Vec<DLine>> {
         let width = self.area.width.saturating_sub(2) as usize;
@@ -228,7 +295,9 @@ impl Pane {
             Tab::Allocs => vertical(&mut self.allocs, m, data.allocs(self.alloc_sort).len()),
             Tab::Sites => vertical(&mut self.sites, m, data.sites(self.site_sort).len()),
             Tab::Heatmap => {
-                let (nrows, ncols) = self.heat.dims(data.pages.len(), data.profile.epochs.len());
+                let (nrows, ncols) = self
+                    .heat
+                    .dims(data.pages.len(), data.profile().epochs.len());
                 let cols = &mut self.heat.cols;
                 match m {
                     Motion::Left(n) => cols.by(-(n as isize), ncols),
@@ -245,7 +314,7 @@ impl Pane {
         if self.tab != Tab::Heatmap || !self.stack.is_empty() {
             return;
         }
-        let (n, m) = (data.pages.len(), data.profile.epochs.len());
+        let (n, m) = (data.pages.len(), data.profile().epochs.len());
         let ppr = z.step(self.heat.ppr_eff, n);
         self.heat.rescale(ppr, self.heat.epc, n, m);
     }
@@ -254,7 +323,7 @@ impl Pane {
         if self.tab != Tab::Heatmap || !self.stack.is_empty() {
             return;
         }
-        let (n, m) = (data.pages.len(), data.profile.epochs.len());
+        let (n, m) = (data.pages.len(), data.profile().epochs.len());
         let epc = z.step(self.heat.epc_eff, m);
         self.heat.rescale(self.heat.ppr, epc, n, m);
     }
@@ -265,7 +334,7 @@ impl Pane {
                 Scale::Fit,
                 Scale::Fit,
                 data.pages.len(),
-                data.profile.epochs.len(),
+                data.profile().epochs.len(),
             );
         }
     }
@@ -305,7 +374,9 @@ impl Pane {
 
         match self.tab {
             Tab::Heatmap if self.heat.area.contains(pos) => {
-                let (nrows, ncols) = self.heat.dims(data.pages.len(), data.profile.epochs.len());
+                let (nrows, ncols) = self
+                    .heat
+                    .dims(data.pages.len(), data.profile().epochs.len());
                 let (r, c) = (
                     self.heat.rows.offset + (pos.y - self.heat.area.y) as usize,
                     self.heat.cols.offset + (pos.x - self.heat.area.x) as usize,
@@ -346,7 +417,8 @@ impl Pane {
             let context = match &top.target {
                 Target::Cell { epochs, .. } => Some(epochs.clone()),
                 Target::Alloc(id) => {
-                    Some(util::lifetime(data.profile, &data.profile.allocations[*id]))
+                    let profile = data.profile();
+                    Some(util::lifetime(profile, &profile.allocations[*id]))
                 }
                 _ => None,
             };
@@ -354,12 +426,18 @@ impl Pane {
         } else {
             match self.tab {
                 Tab::Heatmap => {
-                    let (n, m) = (data.pages.len(), data.profile.epochs.len());
+                    let (n, m) = (data.pages.len(), data.profile().epochs.len());
                     if n == 0 || m == 0 {
                         return;
                     }
                     let (rows, epochs) = self.heat.cursor(n, m);
-                    (Target::Cell { rows, epochs }, None)
+                    (
+                        Target::Cell {
+                            pages: Rc::from(&data.pages[rows]),
+                            epochs,
+                        },
+                        None,
+                    )
                 }
                 Tab::Allocs => {
                     let Some(&id) = data.allocs(self.alloc_sort).get(self.allocs.cursor) else {
@@ -417,9 +495,13 @@ impl Pane {
     }
 }
 
-pub struct App<'a> {
-    pub data: Data<'a>,
+pub struct App {
+    collector: Collector,
+    pub data: Data,
     pub summary: String,
+    pub pending_epochs: usize,
+    pub stop_reason: Option<StopReason>,
+    duration_refreshed: bool,
     pub panes: Vec<Pane>,
     pub focus: usize,
     pub help: bool,
@@ -428,28 +510,91 @@ pub struct App<'a> {
     pub pending: Option<char>,
 }
 
-impl<'a> App<'a> {
-    pub fn new(profile: &'a Profile) -> Self {
-        let mut pages: Vec<PageId> = profile.pages.keys().copied().collect();
-        pages.sort_unstable();
+impl App {
+    pub fn new(collector: Collector) -> Self {
+        let data = Data::new(collector.initial_maps().to_string());
+        let summary = Self::format_summary(data.profile());
+        let pending_epochs = collector.collected_epochs();
+        let stop_reason = collector.stop_reason();
         App {
-            data: Data {
-                profile,
-                sym: Symbolizer::new(&profile.maps),
-                pages,
-                alloc_lists: allocs::collect(profile),
-                site_lists: sites::collect(profile),
-            },
-            summary: format!(
-                "epochs {} | average hot pages/epoch {:.1} ",
-                profile.epochs.len(),
-                profile.hot_pages(),
-            ),
+            collector,
+            data,
+            summary,
+            pending_epochs,
+            stop_reason,
+            duration_refreshed: false,
             panes: vec![Pane::default()],
             focus: 0,
             help: false,
             quit: false,
             pending: None,
+        }
+    }
+
+    fn format_summary(profile: &Profile) -> String {
+        format!(
+            "epochs {} | average hot pages/epoch {:.1} ",
+            profile.epochs.len(),
+            profile.hot_pages(),
+        )
+    }
+
+    pub fn refresh(&mut self) -> bool {
+        let (batches, final_tail) = self.collector.drain();
+        let changed = self.data.ingest(batches, final_tail);
+        if changed {
+            for pane in &mut self.panes {
+                pane.invalidate();
+            }
+            self.summary = Self::format_summary(self.data.profile());
+        }
+        let new_pending = self
+            .collector
+            .collected_epochs()
+            .saturating_sub(self.data.profile().epochs.len());
+        let new_stop = self.collector.stop_reason();
+        let meta_changed = new_pending != self.pending_epochs || new_stop != self.stop_reason;
+        self.pending_epochs = new_pending;
+        self.stop_reason = new_stop;
+        changed || meta_changed
+    }
+
+    pub fn detach(&mut self) -> bool {
+        if self.stop_reason.is_some() {
+            return false;
+        }
+        self.collector.detach();
+        self.refresh();
+        true
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let stop_reason = self.collector.stop_reason();
+        if matches!(stop_reason, Some(StopReason::Duration)) && !self.duration_refreshed {
+            self.duration_refreshed = true;
+            self.refresh();
+            return true;
+        }
+        let pending = self
+            .collector
+            .collected_epochs()
+            .saturating_sub(self.data.profile().epochs.len());
+        if pending != self.pending_epochs || stop_reason != self.stop_reason {
+            self.pending_epochs = pending;
+            self.stop_reason = stop_reason;
+            return true;
+        }
+        false
+    }
+
+    pub fn empty_prompt(&self) -> Option<&'static str> {
+        if !self.data.profile().epochs.is_empty() {
+            return None;
+        }
+        match &self.stop_reason {
+            None => Some("collecting… press r to refresh, d to detach"),
+            Some(_) if self.pending_epochs > 0 => Some("press r to load collected samples"),
+            Some(_) => None,
         }
     }
 
@@ -490,6 +635,12 @@ impl<'a> App<'a> {
             KeyCode::Char('b') if ctrl => self.motion(Motion::PageUp),
             _ if ctrl => {}
             KeyCode::Char('q') => self.quit = true,
+            KeyCode::Char('r') => {
+                self.refresh();
+            }
+            KeyCode::Char('d') => {
+                self.detach();
+            }
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('g') => self.pending = Some('g'),
             KeyCode::Char('1') => self.pane_mut().switch(Tab::Heatmap),

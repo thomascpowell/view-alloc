@@ -5,11 +5,10 @@ mod heatmap;
 mod sites;
 mod util;
 
-use std::{io::stdout, panic};
+use std::{io::stdout, panic, time::Duration};
 
 use anyhow::Result;
 use ratatui::{
-    DefaultTerminal, Frame,
     crossterm::{
         event::{self, DisableMouseCapture, EnableMouseCapture, Event},
         execute,
@@ -18,17 +17,21 @@ use ratatui::{
     style::{Style, Stylize},
     text::Line,
     widgets::{Block, Clear, Paragraph, Tabs},
+    DefaultTerminal, Frame,
 };
 
-use crate::model::types::Profile;
+use crate::collect::{Collector, StopReason};
 use app::{App, Tab};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 /**
  * Interactive viewer.
  * */
 
-pub fn show(profile: &Profile) -> Result<()> {
-    let mut app = App::new(profile);
+pub fn show(collector: Collector) -> Result<()> {
+    let mut app = App::new(collector);
+    app.poll();
     let mut terminal = ratatui::init();
 
     let hook = panic::take_hook();
@@ -48,15 +51,50 @@ pub fn show(profile: &Profile) -> Result<()> {
 }
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    let mut dirty = true;
     while !app.quit {
-        terminal.draw(|f| draw(f, app))?;
-        match event::read()? {
-            Event::Key(k) => app.key(k),
-            Event::Mouse(m) => app.mouse(m),
-            _ => {}
+        if dirty {
+            terminal.draw(|f| draw(f, app))?;
+            dirty = false;
+        }
+        if event::poll(POLL_INTERVAL)? {
+            match event::read()? {
+                Event::Key(k) => {
+                    app.key(k);
+                    dirty = true;
+                }
+                Event::Mouse(m) => {
+                    app.mouse(m);
+                    dirty = true;
+                }
+                Event::Resize(_, _) => {
+                    dirty = true;
+                }
+                _ => {}
+            }
+        }
+        if app.poll() {
+            dirty = true;
         }
     }
     Ok(())
+}
+
+fn status_line(app: &App) -> Line<'static> {
+    let state = match &app.stop_reason {
+        None => "live".into(),
+        Some(StopReason::Exited) => "exited".into(),
+        Some(StopReason::Duration) => "done".into(),
+        Some(StopReason::Detached) => "detached".into(),
+        Some(StopReason::BufferFull) => "buffer full".into(),
+        Some(StopReason::Error(msg)) => format!("error: {msg}"),
+    };
+    let pending = if app.pending_epochs > 0 {
+        format!(" (+{} new)", app.pending_epochs)
+    } else {
+        String::new()
+    };
+    Line::raw(format!("{state}{pending} | {}", app.summary)).dark_gray()
 }
 
 fn draw(f: &mut Frame, app: &mut App) {
@@ -67,9 +105,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     ])
     .areas(f.area());
 
+    let status = status_line(app);
     let [tabs, right] = Layout::horizontal([
         Constraint::Fill(1),
-        Constraint::Length(app.summary.len() as u16),
+        Constraint::Length(status.width() as u16),
     ])
     .areas(top);
     let selected = match app.pane().tab {
@@ -83,9 +122,10 @@ fn draw(f: &mut Frame, app: &mut App) {
             .highlight_style(Style::new().bold()),
         tabs,
     );
-    f.render_widget(Line::raw(app.summary.as_str()).dark_gray(), right);
+    f.render_widget(status, right);
 
     let split = app.panes.len() > 1;
+    let empty_prompt = app.empty_prompt();
     let areas = Layout::horizontal(vec![Constraint::Fill(1); app.panes.len()]).split(body);
     let data = &app.data;
     for (i, (pane, &area)) in app.panes.iter_mut().zip(areas.iter()).enumerate() {
@@ -95,9 +135,9 @@ fn draw(f: &mut Frame, app: &mut App) {
             detail::draw(f, area, data, pane, focused, split);
         } else {
             match pane.tab {
-                Tab::Heatmap => heatmap::draw(f, area, data, pane, focused, split),
-                Tab::Allocs => allocs::draw(f, area, data, pane, focused, split),
-                Tab::Sites => sites::draw(f, area, data, pane, focused, split),
+                Tab::Heatmap => heatmap::draw(f, area, data, pane, focused, split, empty_prompt),
+                Tab::Allocs => allocs::draw(f, area, data, pane, focused, split, empty_prompt),
+                Tab::Sites => sites::draw(f, area, data, pane, focused, split, empty_prompt),
             }
         }
     }
@@ -105,12 +145,17 @@ fn draw(f: &mut Frame, app: &mut App) {
     // breadcrumb and hints
     let hint = match app.pending {
         Some(c) => format!("{c}… "),
-        None => "help: ?".into(),
+        None if app.stop_reason.is_none() => "refresh: r · detach: d · help: ? ".into(),
+        None if app.pending_epochs > 0 => "refresh: r · help: ? ".into(),
+        None => "help: ? ".into(),
     };
+    let hint_line = Line::raw(hint).dark_gray();
 
-    let [path, right] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(hint.len() as u16)])
-            .areas(bottom);
+    let [path, right] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(hint_line.width() as u16),
+    ])
+    .areas(bottom);
 
     let crumbs = format!(" {} ", app.path().join(" › "));
     let room = path.width as usize;
@@ -122,7 +167,7 @@ fn draw(f: &mut Frame, app: &mut App) {
         _ => crumbs,
     };
     f.render_widget(Line::raw(crumbs), path);
-    f.render_widget(Line::raw(hint).dark_gray(), right);
+    f.render_widget(hint_line, right);
 
     if app.help {
         help(f, body);
@@ -144,6 +189,8 @@ const HELP: &[(&str, &str)] = &[
     (">, <", "zoom pages on heatmap"),
     ("=", "fit to screen on heatmap"),
     ("s", "cycle sort on allocations, call sites"),
+    ("r", "refresh from collector"),
+    ("d", "detach collector"),
     ("wheel", "scroll"),
     ("q", "quit"),
     ("?", "help"),

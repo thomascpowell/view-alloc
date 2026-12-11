@@ -87,15 +87,9 @@ fn page_link(profile: &Profile, id: PageId, epochs: Range<EpochId>, width: usize
 }
 
 pub fn build(data: &Data, d: &Detail, width: usize) -> Vec<DLine> {
-    let profile = data.profile;
+    let profile = data.profile();
     match &d.target {
-        Target::Cell { rows, epochs } => cell(
-            profile,
-            &data.sym,
-            &data.pages[rows.clone()],
-            epochs.clone(),
-            width,
-        ),
+        Target::Cell { pages, epochs } => cell(profile, &data.sym, pages, epochs.clone(), width),
         Target::Page(id) => page(profile, &data.sym, *id, d.context.clone(), width),
         Target::Alloc(id) => alloc(profile, &data.sym, *id, width),
         Target::Site(caller) => site(profile, &data.sym, *caller),
@@ -105,10 +99,10 @@ pub fn build(data: &Data, d: &Detail, width: usize) -> Vec<DLine> {
 // short name for the breadcrumb
 pub fn title(data: &Data, target: &Target) -> String {
     match target {
-        Target::Cell { rows, epochs } => format!(
+        Target::Cell { pages, epochs } => format!(
             "cell {} (+{}) × epoch {}",
-            util::addr(data.pages[rows.start] * PAGE_SIZE),
-            rows.len(),
+            util::addr(pages[0] * PAGE_SIZE),
+            pages.len(),
             util::epochs(epochs)
         ),
         Target::Page(id) => format!("page {}", util::addr(id * PAGE_SIZE)),

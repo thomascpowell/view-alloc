@@ -107,7 +107,15 @@ pub fn row(profile: &Profile, sym: Option<&Symbolizer>, id: AllocationId) -> Str
     )
 }
 
-pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+pub fn draw(
+    f: &mut Frame,
+    area: Rect,
+    data: &Data,
+    pane: &mut Pane,
+    focused: bool,
+    split: bool,
+    empty_prompt: Option<&str>,
+) {
     let list = data.allocs(pane.alloc_sort);
     let n = list.len();
     let block = util::pane_block(
@@ -122,7 +130,12 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
     f.render_widget(block, area);
     if n == 0 || inner.height < 2 {
         pane.allocs_area = Rect::default();
-        f.render_widget(Paragraph::new("no allocations"), inner);
+        let msg = if n == 0 {
+            empty_prompt.unwrap_or("no allocations")
+        } else {
+            "no allocations"
+        };
+        f.render_widget(Paragraph::new(msg), inner);
         return;
     }
 
@@ -136,7 +149,7 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
 
     let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
     for i in pane.allocs.visible(n) {
-        let line = Line::raw(format!("  {}", row(data.profile, Some(&data.sym), list[i])));
+        let line = Line::raw(format!("  {}", row(data.profile(), Some(&data.sym), list[i])));
         lines.push(if i == pane.allocs.cursor {
             line.reversed()
         } else {

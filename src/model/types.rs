@@ -162,3 +162,27 @@ pub enum PageStatus {
     NotResident,
     Unmapped, // not mapped/tracked
 }
+
+#[derive(Debug, Clone)]
+pub enum RangeStatuses {
+    Uniform { len: usize, status: PageStatus },
+    Mixed(Vec<PageStatus>),
+}
+
+impl RangeStatuses {
+    pub fn len(&self) -> usize {
+        match self {
+            RangeStatuses::Uniform { len, .. } => *len,
+            RangeStatuses::Mixed(v) => v.len(),
+        }
+    }
+
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            RangeStatuses::Uniform { .. } => 0,
+            RangeStatuses::Mixed(v) => v.capacity() * std::mem::size_of::<PageStatus>(),
+        }
+    }
+}
+
+pub type PageSample = Vec<(PageId, RangeStatuses)>;

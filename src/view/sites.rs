@@ -1,12 +1,12 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::{cmp::Reverse, collections::HashMap, ops::Range};
 
-use ratatui::{Frame, layout::Rect, style::Stylize, text::Line, widgets::Paragraph};
+use ratatui::{layout::Rect, style::Stylize, text::Line, widgets::Paragraph, Frame};
 
 use super::{
     app::{Data, Pane},
     util,
 };
-use crate::model::types::Profile;
+use crate::model::types::{PageStatus, Profile};
 
 /**
  * Call sites list.
@@ -68,19 +68,51 @@ fn sort(sites: &mut [Site], by: Sort) {
 }
 
 pub fn collect(profile: &Profile) -> [Vec<Site>; 3] {
-    let mut by_caller: HashMap<usize, Site> = HashMap::new();
+    let mut site_idx_by_caller: HashMap<usize, usize> = HashMap::new();
+    let mut base: Vec<Site> = Vec::new();
+    let mut alloc_info: Vec<(usize, Range<usize>)> = Vec::with_capacity(profile.allocations.len());
+
     for a in &profile.allocations {
-        let s = by_caller.entry(a.caller).or_insert(Site {
-            caller: a.caller,
-            allocations: 0,
-            bytes: 0,
-            hot: 0,
+        let idx = *site_idx_by_caller.entry(a.caller).or_insert_with(|| {
+            let i = base.len();
+            base.push(Site {
+                caller: a.caller,
+                allocations: 0,
+                bytes: 0,
+                hot: 0,
+            });
+            i
         });
-        s.allocations += 1;
-        s.bytes += a.bound - a.base;
-        s.hot += util::hot_page_epochs(profile, a);
+        base[idx].allocations += 1;
+        base[idx].bytes += a.bound - a.base;
+        alloc_info.push((idx, util::lifetime(profile, a)));
     }
-    let base: Vec<Site> = by_caller.into_values().collect();
+
+    // Count hot page-epochs per page with a single prefix sum instead of scanning per allocation.
+    let mut prefix: Vec<usize> = Vec::new();
+    for page in profile.pages.values() {
+        if page.allocation_ids.is_empty() {
+            continue;
+        }
+        prefix.clear();
+        prefix.reserve(page.statuses.len() + 1);
+        let mut acc = 0usize;
+        prefix.push(0);
+        for &s in &page.statuses {
+            acc += usize::from(s == PageStatus::Hot);
+            prefix.push(acc);
+        }
+        let len = page.statuses.len();
+        for &alloc_id in &page.allocation_ids {
+            let (site_idx, ref life) = alloc_info[alloc_id];
+            let start = life.start.saturating_sub(page.first_epoch).min(len);
+            let end = life.end.saturating_sub(page.first_epoch).min(len);
+            if start < end {
+                base[site_idx].hot += prefix[end] - prefix[start];
+            }
+        }
+    }
+
     Sort::ALL.map(|by| {
         let mut sites = base.clone();
         sort(&mut sites, by);
@@ -102,7 +134,15 @@ fn row(data: &Data, s: &Site) -> String {
     )
 }
 
-pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bool, split: bool) {
+pub fn draw(
+    f: &mut Frame,
+    area: Rect,
+    data: &Data,
+    pane: &mut Pane,
+    focused: bool,
+    split: bool,
+    empty_prompt: Option<&str>,
+) {
     let list = data.sites(pane.site_sort);
     let n = list.len();
     let block = util::pane_block(
@@ -117,7 +157,12 @@ pub fn draw(f: &mut Frame, area: Rect, data: &Data, pane: &mut Pane, focused: bo
     f.render_widget(block, area);
     if n == 0 || inner.height < 2 {
         pane.sites_area = Rect::default();
-        f.render_widget(Paragraph::new("no allocations"), inner);
+        let msg = if n == 0 {
+            empty_prompt.unwrap_or("no allocations")
+        } else {
+            "no allocations"
+        };
+        f.render_widget(Paragraph::new(msg), inner);
         return;
     }
 

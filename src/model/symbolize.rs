@@ -42,6 +42,11 @@ impl Symbolizer {
         }
     }
 
+    pub fn update_maps(&mut self, maps: &str) {
+        self.mappings = maps.lines().filter_map(parse_mapping).collect();
+        self.cache.borrow_mut().retain(|_, v| v.is_some());
+    }
+
     pub fn lookup(&self, caller: usize) -> Option<Rc<Loc>> {
         if let Some(hit) = self.cache.borrow().get(&caller) {
             return hit.clone();
