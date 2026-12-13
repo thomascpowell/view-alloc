@@ -31,9 +31,14 @@ pub fn pane_block(title: Option<String>, focused: bool, split: bool) -> Block<'s
     block
 }
 
-// time relative to the start of the first epoch
+// time relative to the start of the first epoch (or first allocation if no epochs)
 pub fn time(profile: &Profile, t: Time) -> String {
-    let t0 = profile.epochs.first().map_or(t, |e| e.t_start);
+    let t0 = profile
+        .epochs
+        .first()
+        .map(|e| e.t_start)
+        .or_else(|| profile.allocations.first().map(|a| a.t_allocated))
+        .unwrap_or(t);
     let ns = t.0 as i128 - t0.0 as i128;
     let sign = if ns < 0 { '-' } else { '+' };
     format!("{sign}{:.4}s", ns.unsigned_abs() as f64 / 1e9)

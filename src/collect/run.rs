@@ -3,10 +3,9 @@ use crate::model::{
     builder::Builder,
     types::{EpochId, Event, Kind, PageSample, PageStatus, Profile, RangeStatuses, Time},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use std::{
     fs, io,
-    path::Path,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -54,6 +53,12 @@ pub enum StopReason {
     Error(String),
 }
 
+pub struct Drained {
+    pub batches: Vec<EpochBatch>,
+    pub final_tail: Option<(Vec<Event>, Option<String>)>,
+    pub stop_reason: Option<StopReason>,
+}
+
 struct Finished {
     reason: StopReason,
     final_events: Option<Vec<Event>>,
@@ -92,20 +97,23 @@ impl Collector {
             .map(|f| f.reason.clone())
     }
 
-    // Drain all queued epochs and, if collection has finished, any trailing events.
-    pub fn drain(&self) -> (Vec<EpochBatch>, Option<(Vec<Event>, Option<String>)>) {
-        // Read `done` before draining `rx` so any final events correspond to epochs already in `rx`.
-        let final_tail = {
+    // drain all queued epochs and, if collection has finished, any trailing events
+    pub fn drain(&self) -> Drained {
+        let (stop_reason, final_tail) = {
             let mut done = self.shared.done.lock().unwrap();
-            done.as_mut().and_then(|f| {
-                let events = f.final_events.take();
-                let maps = f.final_maps.take();
-                if events.is_some() || maps.is_some() {
-                    Some((events.unwrap_or_default(), maps))
-                } else {
-                    None
+            match done.as_mut() {
+                Some(f) => {
+                    let events = f.final_events.take();
+                    let maps = f.final_maps.take();
+                    let tail = if events.is_some() || maps.is_some() {
+                        Some((events.unwrap_or_default(), maps))
+                    } else {
+                        None
+                    };
+                    (Some(f.reason.clone()), tail)
                 }
-            })
+                None => (None, None),
+            }
         };
         let mut batches = Vec::new();
         let mut drained_bytes = 0usize;
@@ -118,8 +126,13 @@ impl Collector {
                 .pending_bytes
                 .fetch_sub(drained_bytes, Ordering::AcqRel);
         }
-        (batches, final_tail)
+        Drained {
+            batches,
+            final_tail,
+            stop_reason,
+        }
     }
+
     pub fn detach(&mut self) {
         let (lock, cvar) = &self.shared.stop;
         *lock.lock().unwrap() = true;
@@ -136,6 +149,73 @@ impl Drop for Collector {
     }
 }
 
+struct TargetProc {
+    stat_path: String,
+    maps_path: String,
+}
+
+impl TargetProc {
+    fn new(pid: i32) -> Self {
+        let proc_dir = format!("/proc/{pid}");
+        Self {
+            stat_path: format!("{proc_dir}/stat"),
+            maps_path: format!("{proc_dir}/maps"),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        fs::read_to_string(&self.stat_path).is_ok_and(|s| proc_stat_running(&s))
+    }
+
+    fn read_maps(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(&self.maps_path) {
+            Ok(m) => Ok(self.is_running().then_some(m)),
+            Err(e) if is_proc_gone(&e) || !self.is_running() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn failed_from_exit(&self) -> bool {
+        !self.is_running()
+            || self
+                .read_maps()
+                .is_ok_and(|m| m.is_none_or(|m| m.is_empty()))
+    }
+}
+
+fn proc_stat_running(stat: &str) -> bool {
+    let Some(after_comm) = stat.rfind(')') else {
+        return false;
+    };
+    let mut fields = stat[after_comm + 1..].split_ascii_whitespace();
+    match fields.next() {
+        None | Some("X" | "x") => false,
+        Some("Z") => fields
+            .nth(16)
+            .and_then(|n| n.parse::<u64>().ok())
+            .is_some_and(|n| n > 1),
+        Some(_) => true,
+    }
+}
+
+fn is_proc_gone(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ESRCH)
+}
+
+fn attach(pid: i32) -> Result<(TargetProc, Tracer, Sampler, String)> {
+    let target = TargetProc::new(pid);
+    if !target.is_running() {
+        bail!("process {pid} is not running");
+    }
+    let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
+    let Some(maps) = target.read_maps().context("reading maps")? else {
+        bail!("process {pid} exited during attach");
+    };
+    let mut sampler = Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
+    sampler.sample(&maps).context("initial sample")?;
+    Ok((target, tracer, sampler, maps))
+}
+
 pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Result<Collector> {
     let (init_tx, init_rx) = mpsc::sync_channel::<Result<String>>(1);
     let (tx, rx) = mpsc::channel::<(EpochBatch, usize)>();
@@ -148,20 +228,9 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
     let worker_shared = Arc::clone(&shared);
 
     let handle = thread::spawn(move || {
-        let attach = || -> Result<(Tracer, Sampler, String, String, String)> {
-            let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
-            let proc_dir = format!("/proc/{pid}");
-            let maps_path = format!("{proc_dir}/maps");
-            let maps = fs::read_to_string(&maps_path).context("reading maps")?;
-            let mut sampler =
-                Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
-            sampler.sample(&maps).context("initial sample")?;
-            Ok((tracer, sampler, proc_dir, maps_path, maps))
-        };
-
-        let (tracer, mut sampler, proc_dir, maps_path, mut maps) = match attach() {
+        let (target, tracer, mut sampler, mut maps) = match attach(pid) {
             Ok(state) => {
-                if init_tx.send(Ok(state.4.clone())).is_err() {
+                if init_tx.send(Ok(state.3.clone())).is_err() {
                     return;
                 }
                 state
@@ -172,22 +241,23 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
             }
         };
 
-        let running = || Path::new(&proc_dir).exists();
         let deadline = duration.map(|d| Instant::now() + d);
-        let expired = || deadline.is_some_and(|d| Instant::now() >= d);
         let mut last_sent_maps = maps.clone();
         let mut epoch: EpochId = 0;
         let mut t_start = Time::now();
 
         let reason = loop {
-            if !running() {
+            if !target.is_running() {
                 break StopReason::Exited;
             }
-            if expired() {
-                break StopReason::Duration;
-            }
             let wait = match deadline {
-                Some(d) => epoch_length.min(d.saturating_duration_since(Instant::now())),
+                Some(d) => {
+                    let rem = d.saturating_duration_since(Instant::now());
+                    if rem.is_zero() {
+                        break StopReason::Duration;
+                    }
+                    epoch_length.min(rem)
+                }
                 None => epoch_length,
             };
             if wait_stopped(&worker_shared.stop, wait) {
@@ -195,17 +265,17 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
             }
 
             // refresh memory map snapshot
-            match fs::read_to_string(&maps_path) {
-                Ok(m) if !m.is_empty() => maps = m,
-                _ if !running() => break StopReason::Exited,
-                Ok(_) => {}
+            match target.read_maps() {
+                Ok(Some(m)) if !m.is_empty() => maps = m,
+                Ok(Some(_)) => {}
+                Ok(None) => break StopReason::Exited,
                 Err(e) => break StopReason::Error(format!("reading maps epoch {epoch}: {e}")),
             }
 
             // get page statuses
             let statuses = match sampler.sample(&maps) {
                 Ok(statuses) => statuses,
-                Err(_) if !running() => break StopReason::Exited,
+                Err(_) if target.failed_from_exit() => break StopReason::Exited,
                 Err(e) => break StopReason::Error(format!("sampling epoch {epoch}: {e}")),
             };
 
@@ -216,16 +286,13 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
             };
 
             let t_end = Time::now();
-            let changed_maps = (maps != last_sent_maps).then(|| {
-                last_sent_maps.clone_from(&maps);
-                maps.clone()
-            });
+            let maps_changed = maps != last_sent_maps;
             let batch = EpochBatch {
                 t_start,
                 t_end,
                 events,
                 statuses,
-                maps: changed_maps,
+                maps: maps_changed.then(|| maps.clone()),
             };
             let batch_bytes = batch.approx_bytes();
             let prev = worker_shared
@@ -242,6 +309,9 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
                     .pending_bytes
                     .fetch_sub(batch_bytes, Ordering::AcqRel);
                 break StopReason::Detached;
+            }
+            if maps_changed {
+                last_sent_maps.clone_from(&maps);
             }
             worker_shared
                 .collected_epochs
@@ -300,39 +370,38 @@ pub fn run(
     duration: Option<Duration>,
     logging: bool,
 ) -> Result<Profile> {
-    let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
-    let proc_dir = format!("/proc/{pid}");
-    let running = || Path::new(&proc_dir).exists();
-    let maps_path = format!("{proc_dir}/maps");
-    let mut maps = fs::read_to_string(&maps_path).context("reading maps")?;
-    let mut sampler = Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
-    sampler.sample(&maps).context("initial sample")?;
+    let (target, tracer, mut sampler, mut maps) = attach(pid)?;
     let deadline = duration.map(|d| Instant::now() + d);
-    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
     let mut builder = Builder::default();
     let mut epoch: EpochId = 0;
     let mut t_start = Time::now();
 
-    while running() && !expired() {
+    while target.is_running() {
         let wait = match deadline {
-            Some(d) => epoch_length.min(d.saturating_duration_since(Instant::now())),
+            Some(d) => {
+                let rem = d.saturating_duration_since(Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                epoch_length.min(rem)
+            }
             None => epoch_length,
         };
         if wait_for_enter(wait) {
             break;
         }
         // refresh memory map snapshot
-        match fs::read_to_string(&maps_path) {
-            Ok(m) if !m.is_empty() => maps = m,
-            _ if !running() => break,
-            Ok(_) => {}
+        match target.read_maps() {
+            Ok(Some(m)) if !m.is_empty() => maps = m,
+            Ok(Some(_)) => {}
+            Ok(None) => break,
             Err(e) => return Err(e).context(format!("reading maps epoch {epoch}")),
         }
 
         // get page statuses
         let statuses = match sampler.sample(&maps) {
             Ok(statuses) => statuses,
-            Err(_) if !running() => break, // case: exiting mid-sample
+            Err(_) if target.failed_from_exit() => break, // case: exiting mid-sample
             Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
         };
 

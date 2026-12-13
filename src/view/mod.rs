@@ -73,7 +73,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                 _ => {}
             }
         }
-        if app.poll() {
+        if !app.quit && app.poll() {
             dirty = true;
         }
     }
@@ -150,7 +150,6 @@ fn draw(f: &mut Frame, app: &mut App) {
         None if app.stop_reason.is_none() => {
             Line::raw("refresh: r · detach: d · help: ? ").dark_gray()
         }
-        None if app.pending_epochs > 0 => Line::raw("refresh: r · help: ? ").dark_gray(),
         None => Line::raw("help: ? ").dark_gray(),
     };
 

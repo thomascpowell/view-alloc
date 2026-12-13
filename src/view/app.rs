@@ -282,7 +282,7 @@ impl Pane {
             let link = |i: &usize| lines[*i].link.is_some();
             let hop = match m {
                 Motion::Down(1) => (s.cursor + 1..lines.len()).find(link),
-                Motion::Up(1) => (0..s.cursor).rev().find(link),
+                Motion::Up(1) => (0..s.cursor.min(lines.len())).rev().find(link),
                 _ => None,
             };
             match hop {
@@ -315,6 +315,9 @@ impl Pane {
             return;
         }
         let (n, m) = (data.pages.len(), data.profile().epochs.len());
+        if n == 0 || m == 0 {
+            return;
+        }
         let ppr = z.step(self.heat.ppr_eff, n);
         self.heat.rescale(ppr, self.heat.epc, n, m);
     }
@@ -324,6 +327,9 @@ impl Pane {
             return;
         }
         let (n, m) = (data.pages.len(), data.profile().epochs.len());
+        if n == 0 || m == 0 {
+            return;
+        }
         let epc = z.step(self.heat.epc_eff, m);
         self.heat.rescale(self.heat.ppr, epc, n, m);
     }
@@ -508,7 +514,6 @@ pub struct App {
     pub summary: String,
     pub pending_epochs: usize,
     pub stop_reason: Option<StopReason>,
-    duration_refreshed: bool,
     pub panes: Vec<Pane>,
     pub focus: usize,
     pub help: bool,
@@ -522,14 +527,12 @@ impl App {
         let data = Data::new(collector.initial_maps().to_string());
         let summary = Self::format_summary(data.profile());
         let pending_epochs = collector.collected_epochs();
-        let stop_reason = collector.stop_reason();
         App {
             collector,
             data,
             summary,
             pending_epochs,
-            stop_reason,
-            duration_refreshed: false,
+            stop_reason: None,
             panes: vec![Pane::default()],
             focus: 0,
             help: false,
@@ -547,19 +550,23 @@ impl App {
     }
 
     pub fn refresh(&mut self) -> bool {
-        let (batches, final_tail) = self.collector.drain();
-        let changed = self.data.ingest(batches, final_tail);
+        let drained = self.collector.drain();
+        let changed = self.data.ingest(drained.batches, drained.final_tail);
         if changed {
             for pane in &mut self.panes {
                 pane.invalidate();
             }
             self.summary = Self::format_summary(self.data.profile());
         }
-        let new_pending = self
-            .collector
-            .collected_epochs()
-            .saturating_sub(self.data.profile().epochs.len());
-        let new_stop = self.collector.stop_reason();
+        let (new_pending, new_stop) = match drained.stop_reason {
+            Some(reason) => (0, Some(reason)),
+            None => (
+                self.collector
+                    .collected_epochs()
+                    .saturating_sub(self.data.profile().epochs.len()),
+                None,
+            ),
+        };
         let meta_changed = new_pending != self.pending_epochs || new_stop != self.stop_reason;
         self.pending_epochs = new_pending;
         self.stop_reason = new_stop;
@@ -576,14 +583,13 @@ impl App {
     }
 
     pub fn poll(&mut self) -> bool {
-        let stop_reason = self.collector.stop_reason();
-        let cleared_detach =
-            stop_reason.is_some() && self.pending == Some(Pending::ConfirmDetach);
-        if cleared_detach {
-            self.pending = None;
+        if self.stop_reason.is_some() {
+            return false;
         }
-        if matches!(stop_reason, Some(StopReason::Duration)) && !self.duration_refreshed {
-            self.duration_refreshed = true;
+        if self.collector.stop_reason().is_some() {
+            if self.pending == Some(Pending::ConfirmDetach) {
+                self.pending = None;
+            }
             self.refresh();
             return true;
         }
@@ -591,9 +597,8 @@ impl App {
             .collector
             .collected_epochs()
             .saturating_sub(self.data.profile().epochs.len());
-        if cleared_detach || pending != self.pending_epochs || stop_reason != self.stop_reason {
+        if pending != self.pending_epochs {
             self.pending_epochs = pending;
-            self.stop_reason = stop_reason;
             return true;
         }
         false
@@ -605,7 +610,6 @@ impl App {
         }
         match &self.stop_reason {
             None => Some("collecting… press r to refresh, d to detach"),
-            Some(_) if self.pending_epochs > 0 => Some("press r to load collected samples"),
             Some(_) => None,
         }
     }
@@ -626,14 +630,14 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
-        if self.help {
-            self.help = false;
-            return;
-        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
 
         if ctrl && k.code == KeyCode::Char('c') {
             self.quit = true;
+            return;
+        }
+        if self.help {
+            self.help = false;
             return;
         }
 
