@@ -1,11 +1,14 @@
 use std::ops::Range;
 
 use ratatui::{
+    layout::Rect,
     style::{Style, Stylize},
     text::Line,
-    widgets::Block,
+    widgets::{Block, Paragraph},
+    Frame,
 };
 
+use super::app::Scroll;
 use crate::model::{
     symbolize::Symbolizer,
     types::{Allocation, EpochId, PageStatus, Profile, Time},
@@ -29,6 +32,40 @@ pub fn pane_block(title: Option<String>, focused: bool, split: bool) -> Block<'s
         block = block.border_style(Style::new().dark_gray());
     }
     block
+}
+
+// draw a header and the visible rows, returns the area of the rows
+pub fn draw_list(
+    f: &mut Frame,
+    area: Rect,
+    header: &str,
+    empty: &str,
+    scroll: &mut Scroll,
+    len: usize,
+    row: impl Fn(usize) -> String,
+) -> Rect {
+    if len == 0 || area.height < 2 {
+        f.render_widget(Paragraph::new(empty), area);
+        return Rect::default();
+    }
+    let rows = Rect {
+        y: area.y + 1,
+        height: area.height - 1,
+        ..area
+    };
+    scroll.fit(rows.height as usize, len);
+
+    let mut lines = vec![Line::raw(format!("  {header}")).bold()];
+    for i in scroll.visible(len) {
+        let line = Line::raw(format!("  {}", row(i)));
+        lines.push(if i == scroll.cursor {
+            line.reversed()
+        } else {
+            line
+        });
+    }
+    f.render_widget(Paragraph::new(lines), area);
+    rows
 }
 
 // time relative to the start of the first epoch (or first allocation if no epochs)

@@ -1,6 +1,6 @@
 use std::{cmp::Reverse, collections::HashMap, ops::Range};
 
-use ratatui::{layout::Rect, style::Stylize, text::Line, widgets::Paragraph, Frame};
+use ratatui::{layout::Rect, Frame};
 
 use super::{
     app::{Data, Pane},
@@ -21,22 +21,11 @@ pub enum Sort {
 }
 
 impl Sort {
+    // in declaration order
     pub const ALL: [Sort; 3] = [Sort::Bytes, Sort::Hot, Sort::Allocs];
 
-    pub fn index(self) -> usize {
-        match self {
-            Sort::Bytes => 0,
-            Sort::Hot => 1,
-            Sort::Allocs => 2,
-        }
-    }
-
     pub fn next(self) -> Self {
-        match self {
-            Sort::Bytes => Sort::Hot,
-            Sort::Hot => Sort::Allocs,
-            Sort::Allocs => Sort::Bytes,
-        }
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 
     fn label(self) -> &'static str {
@@ -155,33 +144,13 @@ pub fn draw(
     );
     let inner = block.inner(area);
     f.render_widget(block, area);
-    if n == 0 || inner.height < 2 {
-        pane.sites_area = Rect::default();
-        let msg = if n == 0 {
-            empty_prompt.unwrap_or("no allocations")
-        } else {
-            "no allocations"
-        };
-        f.render_widget(Paragraph::new(msg), inner);
-        return;
-    }
-
-    let rows = Rect {
-        y: inner.y + 1,
-        height: inner.height - 1,
-        ..inner
-    };
-    pane.sites_area = rows;
-    pane.sites.fit(rows.height as usize, n);
-
-    let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
-    for i in pane.sites.visible(n) {
-        let line = Line::raw(format!("  {}", row(data, &list[i])));
-        lines.push(if i == pane.sites.cursor {
-            line.reversed()
-        } else {
-            line
-        });
-    }
-    f.render_widget(Paragraph::new(lines), inner);
+    pane.sites_area = util::draw_list(
+        f,
+        inner,
+        &header(),
+        empty_prompt.unwrap_or("no allocations"),
+        &mut pane.sites,
+        n,
+        |i| row(data, &list[i]),
+    );
 }

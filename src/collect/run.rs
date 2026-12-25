@@ -5,7 +5,8 @@ use crate::model::{
 };
 use anyhow::{Context, Result, bail};
 use std::{
-    fs, io,
+    fs, io, mem,
+    ops::ControlFlow,
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -55,14 +56,13 @@ pub enum StopReason {
 
 pub struct Drained {
     pub batches: Vec<EpochBatch>,
-    pub final_tail: Option<(Vec<Event>, Option<String>)>,
+    pub final_events: Vec<Event>,
     pub stop_reason: Option<StopReason>,
 }
 
 struct Finished {
     reason: StopReason,
-    final_events: Option<Vec<Event>>,
-    final_maps: Option<String>,
+    final_events: Vec<Event>,
 }
 
 struct Shared {
@@ -99,21 +99,10 @@ impl Collector {
 
     // drain all queued epochs and, if collection has finished, any trailing events
     pub fn drain(&self) -> Drained {
-        let (stop_reason, final_tail) = {
-            let mut done = self.shared.done.lock().unwrap();
-            match done.as_mut() {
-                Some(f) => {
-                    let events = f.final_events.take();
-                    let maps = f.final_maps.take();
-                    let tail = if events.is_some() || maps.is_some() {
-                        Some((events.unwrap_or_default(), maps))
-                    } else {
-                        None
-                    };
-                    (Some(f.reason.clone()), tail)
-                }
-                None => (None, None),
-            }
+        // read before the queue: once done is set, every epoch is already queued
+        let (stop_reason, final_events) = match self.shared.done.lock().unwrap().as_mut() {
+            Some(f) => (Some(f.reason.clone()), mem::take(&mut f.final_events)),
+            None => (None, Vec::new()),
         };
         let mut batches = Vec::new();
         let mut drained_bytes = 0usize;
@@ -128,7 +117,7 @@ impl Collector {
         }
         Drained {
             batches,
-            final_tail,
+            final_events,
             stop_reason,
         }
     }
@@ -202,18 +191,94 @@ fn is_proc_gone(err: &io::Error) -> bool {
     err.kind() == io::ErrorKind::NotFound || err.raw_os_error() == Some(libc::ESRCH)
 }
 
-fn attach(pid: i32) -> Result<(TargetProc, Tracer, Sampler, String)> {
-    let target = TargetProc::new(pid);
-    if !target.is_running() {
-        bail!("process {pid} is not running");
+// a target with the tracer and sampler attached
+struct Session {
+    target: TargetProc,
+    tracer: Tracer,
+    sampler: Sampler,
+    maps: String,
+}
+
+impl Session {
+    fn attach(pid: i32) -> Result<Self> {
+        let target = TargetProc::new(pid);
+        if !target.is_running() {
+            bail!("process {pid} is not running");
+        }
+        let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
+        let Some(maps) = target.read_maps().context("reading maps")? else {
+            bail!("process {pid} exited during attach");
+        };
+        let mut sampler = Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
+        sampler.sample(&maps).context("initial sample")?;
+        Ok(Self {
+            target,
+            tracer,
+            sampler,
+            maps,
+        })
     }
-    let tracer = Tracer::attach(pid).with_context(|| format!("tracer to pid {pid}"))?;
-    let Some(maps) = target.read_maps().context("reading maps")? else {
-        bail!("process {pid} exited during attach");
-    };
-    let mut sampler = Sampler::attach(pid).with_context(|| format!("sampler to pid {pid}"))?;
-    sampler.sample(&maps).context("initial sample")?;
-    Ok((target, tracer, sampler, maps))
+
+    // collect epochs until the target exits, the duration elapses, or a callback stops it
+    // wait: sleeps for up to the given time, returns true to detach
+    fn collect(
+        &mut self,
+        epoch_length: Duration,
+        duration: Option<Duration>,
+        wait: impl Fn(Duration) -> bool,
+        mut on_epoch: impl FnMut(EpochBatch) -> ControlFlow<StopReason>,
+    ) -> Result<StopReason> {
+        let deadline = duration.map(|d| Instant::now() + d);
+        let mut epoch: EpochId = 0;
+        let mut t_start = Time::now();
+
+        while self.target.is_running() {
+            let timeout = match deadline {
+                Some(d) => {
+                    let rem = d.saturating_duration_since(Instant::now());
+                    if rem.is_zero() {
+                        return Ok(StopReason::Duration);
+                    }
+                    epoch_length.min(rem)
+                }
+                None => epoch_length,
+            };
+            if wait(timeout) {
+                return Ok(StopReason::Detached);
+            }
+
+            let new_maps = match self.target.read_maps() {
+                Ok(Some(m)) => (!m.is_empty() && m != self.maps).then_some(m),
+                Ok(None) => break,
+                Err(e) => return Err(e).context(format!("reading maps epoch {epoch}")),
+            };
+            if let Some(m) = &new_maps {
+                self.maps.clone_from(m);
+            }
+
+            let statuses = match self.sampler.sample(&self.maps) {
+                Ok(statuses) => statuses,
+                Err(_) if self.target.failed_from_exit() => break, // case: exiting mid-sample
+                Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
+            };
+            let events = self.tracer.consume().context("consuming events")?;
+
+            let t_end = Time::now();
+            let batch = EpochBatch {
+                t_start,
+                t_end,
+                events,
+                statuses,
+                maps: new_maps,
+            };
+            if let ControlFlow::Break(reason) = on_epoch(batch) {
+                return Ok(reason);
+            }
+            t_start = t_end;
+            epoch += 1;
+        }
+        Ok(StopReason::Exited)
+    }
 }
 
 pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Result<Collector> {
@@ -228,12 +293,12 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
     let worker_shared = Arc::clone(&shared);
 
     let handle = thread::spawn(move || {
-        let (target, tracer, mut sampler, mut maps) = match attach(pid) {
-            Ok(state) => {
-                if init_tx.send(Ok(state.3.clone())).is_err() {
+        let mut session = match Session::attach(pid) {
+            Ok(session) => {
+                if init_tx.send(Ok(session.maps.clone())).is_err() {
                     return;
                 }
-                state
+                session
             }
             Err(e) => {
                 let _ = init_tx.send(Err(e));
@@ -241,97 +306,44 @@ pub fn spawn(pid: i32, epoch_length: Duration, duration: Option<Duration>) -> Re
             }
         };
 
-        let deadline = duration.map(|d| Instant::now() + d);
-        let mut last_sent_maps = maps.clone();
-        let mut epoch: EpochId = 0;
-        let mut t_start = Time::now();
-
-        let reason = loop {
-            if !target.is_running() {
-                break StopReason::Exited;
-            }
-            let wait = match deadline {
-                Some(d) => {
-                    let rem = d.saturating_duration_since(Instant::now());
-                    if rem.is_zero() {
-                        break StopReason::Duration;
-                    }
-                    epoch_length.min(rem)
+        let result = session.collect(
+            epoch_length,
+            duration,
+            |timeout| wait_stopped(&worker_shared.stop, timeout),
+            |batch| {
+                let batch_bytes = batch.approx_bytes();
+                let prev = worker_shared
+                    .pending_bytes
+                    .fetch_add(batch_bytes, Ordering::AcqRel);
+                if prev.saturating_add(batch_bytes) > MAX_PENDING_BYTES {
+                    worker_shared
+                        .pending_bytes
+                        .fetch_sub(batch_bytes, Ordering::AcqRel);
+                    return ControlFlow::Break(StopReason::BufferFull);
                 }
-                None => epoch_length,
-            };
-            if wait_stopped(&worker_shared.stop, wait) {
-                break StopReason::Detached;
-            }
-
-            // refresh memory map snapshot
-            match target.read_maps() {
-                Ok(Some(m)) if !m.is_empty() => maps = m,
-                Ok(Some(_)) => {}
-                Ok(None) => break StopReason::Exited,
-                Err(e) => break StopReason::Error(format!("reading maps epoch {epoch}: {e}")),
-            }
-
-            // get page statuses
-            let statuses = match sampler.sample(&maps) {
-                Ok(statuses) => statuses,
-                Err(_) if target.failed_from_exit() => break StopReason::Exited,
-                Err(e) => break StopReason::Error(format!("sampling epoch {epoch}: {e}")),
-            };
-
-            // get pending events
-            let events = match tracer.consume() {
-                Ok(events) => events,
-                Err(e) => break StopReason::Error(format!("consuming events: {e}")),
-            };
-
-            let t_end = Time::now();
-            let maps_changed = maps != last_sent_maps;
-            let batch = EpochBatch {
-                t_start,
-                t_end,
-                events,
-                statuses,
-                maps: maps_changed.then(|| maps.clone()),
-            };
-            let batch_bytes = batch.approx_bytes();
-            let prev = worker_shared
-                .pending_bytes
-                .fetch_add(batch_bytes, Ordering::AcqRel);
-            if prev.saturating_add(batch_bytes) > MAX_PENDING_BYTES {
+                if tx.send((batch, batch_bytes)).is_err() {
+                    worker_shared
+                        .pending_bytes
+                        .fetch_sub(batch_bytes, Ordering::AcqRel);
+                    return ControlFlow::Break(StopReason::Detached);
+                }
                 worker_shared
-                    .pending_bytes
-                    .fetch_sub(batch_bytes, Ordering::AcqRel);
-                break StopReason::BufferFull;
-            }
-            if tx.send((batch, batch_bytes)).is_err() {
-                worker_shared
-                    .pending_bytes
-                    .fetch_sub(batch_bytes, Ordering::AcqRel);
-                break StopReason::Detached;
-            }
-            if maps_changed {
-                last_sent_maps.clone_from(&maps);
-            }
-            worker_shared
-                .collected_epochs
-                .fetch_add(1, Ordering::Release);
-            t_start = t_end;
-            epoch += 1;
-        };
+                    .collected_epochs
+                    .fetch_add(1, Ordering::Release);
+                ControlFlow::Continue(())
+            },
+        );
 
-        let final_events = if matches!(reason, StopReason::Error(_) | StopReason::BufferFull) {
-            None
-        } else {
-            tracer.consume().ok().filter(|e| !e.is_empty())
+        let (reason, final_events) = match result {
+            Ok(StopReason::BufferFull) => (StopReason::BufferFull, Vec::new()),
+            Ok(reason) => (reason, session.tracer.consume().unwrap_or_default()),
+            Err(e) => (StopReason::Error(format!("{e:#}")), Vec::new()),
         };
-        let final_maps = (maps != last_sent_maps).then_some(maps);
 
         drop(tx);
         *worker_shared.done.lock().unwrap() = Some(Finished {
             reason,
             final_events,
-            final_maps,
         });
     });
 
@@ -370,56 +382,19 @@ pub fn run(
     duration: Option<Duration>,
     logging: bool,
 ) -> Result<Profile> {
-    let (target, tracer, mut sampler, mut maps) = attach(pid)?;
-    let deadline = duration.map(|d| Instant::now() + d);
+    let mut session = Session::attach(pid)?;
     let mut builder = Builder::default();
-    let mut epoch: EpochId = 0;
-    let mut t_start = Time::now();
-
-    while target.is_running() {
-        let wait = match deadline {
-            Some(d) => {
-                let rem = d.saturating_duration_since(Instant::now());
-                if rem.is_zero() {
-                    break;
-                }
-                epoch_length.min(rem)
-            }
-            None => epoch_length,
-        };
-        if wait_for_enter(wait) {
-            break;
-        }
-        // refresh memory map snapshot
-        match target.read_maps() {
-            Ok(Some(m)) if !m.is_empty() => maps = m,
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(e) => return Err(e).context(format!("reading maps epoch {epoch}")),
-        }
-
-        // get page statuses
-        let statuses = match sampler.sample(&maps) {
-            Ok(statuses) => statuses,
-            Err(_) if target.failed_from_exit() => break, // case: exiting mid-sample
-            Err(e) => return Err(e).context(format!("sampling epoch {epoch}")),
-        };
-
-        // get pending events
-        let events = tracer.consume().context("consuming events")?;
+    session.collect(epoch_length, duration, wait_for_enter, |batch| {
         if logging {
-            print_epoch(epoch, &events, &statuses);
+            let epoch = builder.profile().epochs.len();
+            print_epoch(epoch, &batch.events, &batch.statuses);
         }
-        // update builder
-        let t_end = Time::now();
-        builder.epoch(t_start, t_end, events, statuses);
-        t_start = t_end;
-        epoch += 1;
-    }
+        builder.epoch(batch.t_start, batch.t_end, batch.events, batch.statuses);
+        ControlFlow::Continue(())
+    })?;
 
-    // create final profile
-    let events = tracer.consume().context("consuming events")?;
-    Ok(builder.finish(events, maps))
+    let events = session.tracer.consume().context("consuming events")?;
+    Ok(builder.finish(events))
 }
 
 fn wait_for_enter(timeout: Duration) -> bool {

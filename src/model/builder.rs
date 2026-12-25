@@ -16,23 +16,8 @@ pub struct Builder {
 }
 
 impl Builder {
-    pub fn with_maps(maps: String) -> Self {
-        Self {
-            profile: Profile {
-                maps,
-                ..Default::default()
-            },
-            live: HashMap::new(),
-            unlinked: Vec::new(),
-        }
-    }
-
     pub fn profile(&self) -> &Profile {
         &self.profile
-    }
-
-    pub fn set_maps(&mut self, maps: String) {
-        self.profile.maps = maps;
     }
 
     pub fn epoch(
@@ -182,8 +167,7 @@ impl Builder {
         });
     }
 
-    pub fn finish(mut self, events: Vec<Event>, maps: String) -> Profile {
-        self.profile.maps = maps;
+    pub fn finish(mut self, events: Vec<Event>) -> Profile {
         self.drain_events(events);
         self.profile
     }

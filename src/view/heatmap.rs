@@ -228,13 +228,6 @@ impl Heat {
         )
     }
 
-    pub fn rescale(&mut self, ppr: Scale, epc: Scale, total_pages: usize, total_epochs: usize) {
-        (self.ppr, self.epc) = (ppr, epc);
-        if !self.area.is_empty() {
-            self.apply(total_pages, total_epochs);
-        }
-    }
-
     // resolve the scales for the current area, keeping the cursor on the same items
     fn apply(&mut self, total_pages: usize, total_epochs: usize) {
         let ppr_new = self.ppr.resolve(total_pages, self.area.height);

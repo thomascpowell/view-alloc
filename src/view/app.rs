@@ -120,6 +120,12 @@ enum Zoom {
     Out,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Axis {
+    Pages,
+    Epochs,
+}
+
 impl Zoom {
     fn step(self, cur: usize, max: usize) -> Scale {
         match self {
@@ -158,12 +164,10 @@ pub struct Data {
 }
 
 impl Data {
-    pub fn new(initial_maps: String) -> Self {
-        let sym = Symbolizer::new(&initial_maps);
-        let builder = Builder::with_maps(initial_maps);
+    pub fn new(initial_maps: &str) -> Self {
         Data {
-            builder,
-            sym,
+            builder: Builder::default(),
+            sym: Symbolizer::new(initial_maps),
             pages: Vec::new(),
             alloc_lists: Default::default(),
             site_lists: Default::default(),
@@ -175,41 +179,26 @@ impl Data {
     }
 
     pub fn allocs(&self, sort: allocs::Sort) -> &[AllocationId] {
-        &self.alloc_lists[sort.index()]
+        &self.alloc_lists[sort as usize]
     }
 
     pub fn sites(&self, sort: sites::Sort) -> &[Site] {
-        &self.site_lists[sort.index()]
+        &self.site_lists[sort as usize]
     }
 
-    fn ingest(
-        &mut self,
-        batches: Vec<EpochBatch>,
-        final_tail: Option<(Vec<Event>, Option<String>)>,
-    ) -> bool {
-        if batches.is_empty() && final_tail.is_none() {
+    fn ingest(&mut self, batches: Vec<EpochBatch>, final_events: Vec<Event>) -> bool {
+        if batches.is_empty() && final_events.is_empty() {
             return false;
         }
-        let mut maps_changed = false;
+        let mut latest_maps = None;
         for batch in batches {
-            if let Some(maps) = batch.maps {
-                self.builder.set_maps(maps);
-                maps_changed = true;
-            }
+            latest_maps = batch.maps.or(latest_maps);
             self.builder
                 .epoch(batch.t_start, batch.t_end, batch.events, batch.statuses);
         }
-        if let Some((events, maps)) = final_tail {
-            if let Some(maps) = maps {
-                self.builder.set_maps(maps);
-                maps_changed = true;
-            }
-            if !events.is_empty() {
-                self.builder.drain_events(events);
-            }
-        }
-        if maps_changed {
-            self.sym.update_maps(&self.builder.profile().maps);
+        self.builder.drain_events(final_events);
+        if let Some(maps) = latest_maps {
+            self.sym.update_maps(&maps);
         }
         self.rebuild();
         true
@@ -310,7 +299,7 @@ impl Pane {
         }
     }
 
-    fn zoom_pages(&mut self, data: &Data, z: Zoom) {
+    fn zoom(&mut self, data: &Data, axis: Axis, z: Zoom) {
         if self.tab != Tab::Heatmap || !self.stack.is_empty() {
             return;
         }
@@ -318,30 +307,16 @@ impl Pane {
         if n == 0 || m == 0 {
             return;
         }
-        let ppr = z.step(self.heat.ppr_eff, n);
-        self.heat.rescale(ppr, self.heat.epc, n, m);
+        // applied at the next draw
+        match axis {
+            Axis::Pages => self.heat.ppr = z.step(self.heat.ppr_eff, n),
+            Axis::Epochs => self.heat.epc = z.step(self.heat.epc_eff, m),
+        }
     }
 
-    fn zoom_epochs(&mut self, data: &Data, z: Zoom) {
-        if self.tab != Tab::Heatmap || !self.stack.is_empty() {
-            return;
-        }
-        let (n, m) = (data.pages.len(), data.profile().epochs.len());
-        if n == 0 || m == 0 {
-            return;
-        }
-        let epc = z.step(self.heat.epc_eff, m);
-        self.heat.rescale(self.heat.ppr, epc, n, m);
-    }
-
-    fn fit(&mut self, data: &Data) {
+    fn fit(&mut self) {
         if self.tab == Tab::Heatmap && self.stack.is_empty() {
-            self.heat.rescale(
-                Scale::Fit,
-                Scale::Fit,
-                data.pages.len(),
-                data.profile().epochs.len(),
-            );
+            (self.heat.ppr, self.heat.epc) = (Scale::Fit, Scale::Fit);
         }
     }
 
@@ -524,7 +499,7 @@ pub struct App {
 
 impl App {
     pub fn new(collector: Collector) -> Self {
-        let data = Data::new(collector.initial_maps().to_string());
+        let data = Data::new(collector.initial_maps());
         let summary = Self::format_summary(data.profile());
         let pending_epochs = collector.collected_epochs();
         App {
@@ -549,37 +524,28 @@ impl App {
         )
     }
 
-    pub fn refresh(&mut self) -> bool {
+    // epochs collected but not yet ingested
+    fn uningested_epochs(&self) -> usize {
+        self.collector
+            .collected_epochs()
+            .saturating_sub(self.data.profile().epochs.len())
+    }
+
+    fn refresh(&mut self) {
         let drained = self.collector.drain();
-        let changed = self.data.ingest(drained.batches, drained.final_tail);
-        if changed {
+        if self.data.ingest(drained.batches, drained.final_events) {
             for pane in &mut self.panes {
                 pane.invalidate();
             }
             self.summary = Self::format_summary(self.data.profile());
         }
-        let (new_pending, new_stop) = match drained.stop_reason {
-            Some(reason) => (0, Some(reason)),
-            None => (
-                self.collector
-                    .collected_epochs()
-                    .saturating_sub(self.data.profile().epochs.len()),
-                None,
-            ),
-        };
-        let meta_changed = new_pending != self.pending_epochs || new_stop != self.stop_reason;
-        self.pending_epochs = new_pending;
-        self.stop_reason = new_stop;
-        changed || meta_changed
+        self.stop_reason = drained.stop_reason;
+        self.pending_epochs = self.uningested_epochs();
     }
 
-    pub fn detach(&mut self) -> bool {
-        if self.stop_reason.is_some() {
-            return false;
-        }
+    fn detach(&mut self) {
         self.collector.detach();
         self.refresh();
-        true
     }
 
     pub fn poll(&mut self) -> bool {
@@ -593,10 +559,7 @@ impl App {
             self.refresh();
             return true;
         }
-        let pending = self
-            .collector
-            .collected_epochs()
-            .saturating_sub(self.data.profile().epochs.len());
+        let pending = self.uningested_epochs();
         if pending != self.pending_epochs {
             self.pending_epochs = pending;
             return true;
@@ -669,9 +632,7 @@ impl App {
             KeyCode::Char('b') if ctrl => self.motion(Motion::PageUp),
             _ if ctrl => {}
             KeyCode::Char('q') => self.pending = Some(Pending::ConfirmQuit),
-            KeyCode::Char('r') => {
-                self.refresh();
-            }
+            KeyCode::Char('r') => self.refresh(),
             KeyCode::Char('d') => {
                 if self.stop_reason.is_none() {
                     self.pending = Some(Pending::ConfirmDetach);
@@ -698,11 +659,11 @@ impl App {
             KeyCode::Char('$') | KeyCode::End => self.motion(Motion::End),
             KeyCode::PageDown => self.motion(Motion::PageDown),
             KeyCode::PageUp => self.motion(Motion::PageUp),
-            KeyCode::Char('+') => self.panes[self.focus].zoom_epochs(&self.data, Zoom::In),
-            KeyCode::Char('-') => self.panes[self.focus].zoom_epochs(&self.data, Zoom::Out),
-            KeyCode::Char('>') => self.panes[self.focus].zoom_pages(&self.data, Zoom::In),
-            KeyCode::Char('<') => self.panes[self.focus].zoom_pages(&self.data, Zoom::Out),
-            KeyCode::Char('=') => self.panes[self.focus].fit(&self.data),
+            KeyCode::Char('+') => self.zoom(Axis::Epochs, Zoom::In),
+            KeyCode::Char('-') => self.zoom(Axis::Epochs, Zoom::Out),
+            KeyCode::Char('>') => self.zoom(Axis::Pages, Zoom::In),
+            KeyCode::Char('<') => self.zoom(Axis::Pages, Zoom::Out),
+            KeyCode::Char('=') => self.pane_mut().fit(),
             KeyCode::Char('s') => self.panes[self.focus].cycle_sort(&self.data),
             _ => {}
         }
@@ -745,6 +706,10 @@ impl App {
 
     fn motion(&mut self, m: Motion) {
         self.panes[self.focus].motion(&self.data, m);
+    }
+
+    fn zoom(&mut self, axis: Axis, z: Zoom) {
+        self.panes[self.focus].zoom(&self.data, axis, z);
     }
 
     fn split(&mut self) {

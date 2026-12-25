@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 
-use ratatui::{layout::Rect, style::Stylize, text::Line, widgets::Paragraph, Frame};
+use ratatui::{layout::Rect, Frame};
 
 use super::{
     app::{Data, Pane},
@@ -24,22 +24,11 @@ pub enum Sort {
 }
 
 impl Sort {
+    // in declaration order
     pub const ALL: [Sort; 3] = [Sort::Time, Sort::Size, Sort::Lifetime];
 
-    pub fn index(self) -> usize {
-        match self {
-            Sort::Time => 0,
-            Sort::Size => 1,
-            Sort::Lifetime => 2,
-        }
-    }
-
     pub fn next(self) -> Self {
-        match self {
-            Sort::Time => Sort::Size,
-            Sort::Size => Sort::Lifetime,
-            Sort::Lifetime => Sort::Time,
-        }
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 
     fn label(self) -> &'static str {
@@ -128,33 +117,13 @@ pub fn draw(
     );
     let inner = block.inner(area);
     f.render_widget(block, area);
-    if n == 0 || inner.height < 2 {
-        pane.allocs_area = Rect::default();
-        let msg = if n == 0 {
-            empty_prompt.unwrap_or("no allocations")
-        } else {
-            "no allocations"
-        };
-        f.render_widget(Paragraph::new(msg), inner);
-        return;
-    }
-
-    let rows = Rect {
-        y: inner.y + 1,
-        height: inner.height - 1,
-        ..inner
-    };
-    pane.allocs_area = rows;
-    pane.allocs.fit(rows.height as usize, n);
-
-    let mut lines = vec![Line::raw(format!("  {}", header())).bold()];
-    for i in pane.allocs.visible(n) {
-        let line = Line::raw(format!("  {}", row(data.profile(), Some(&data.sym), list[i])));
-        lines.push(if i == pane.allocs.cursor {
-            line.reversed()
-        } else {
-            line
-        });
-    }
-    f.render_widget(Paragraph::new(lines), inner);
+    pane.allocs_area = util::draw_list(
+        f,
+        inner,
+        &header(),
+        empty_prompt.unwrap_or("no allocations"),
+        &mut pane.allocs,
+        n,
+        |i| row(data.profile(), Some(&data.sym), list[i]),
+    );
 }
