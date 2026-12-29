@@ -8,4 +8,4 @@
 - [Benchmarks](./benchmarks): tools for testing demo programs
 
 ## Note on project deliverables
-This project was originally a semester-long project for NCSU's CSC501 (Operating Systems). The slides, paper, and benchmarks were accurate the time of submission but have not been updated. Major UX and performance improvement have been made since.
+This project was originally a semester-long project for NCSU's CSC501 (Operating Systems). The slides, paper, and benchmarks were accurate the time of submission but have not been updated. Major UX and performance improvements have been made since.
