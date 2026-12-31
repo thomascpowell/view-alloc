@@ -1,4 +1,4 @@
-# view_alloc
+# view-alloc
 
 An eBPF-based TUI memory profiler.
 
